@@ -1081,6 +1081,14 @@ function makeCountingProvider(ArrayObject $calls): ProviderInterface
             yield $this->response();
         }
 
+        public function streamEvents(array $messages, array $tools = [], array $options = []): iterable
+        {
+            $this->calls->append('streamEvents');
+
+            yield new \CarmeloSantana\PHPAgents\Provider\Stream\TextDelta('The full answer.');
+            yield new \CarmeloSantana\PHPAgents\Provider\Stream\Finish(ProviderFinishReason::Stop);
+        }
+
         public function structured(array $messages, string $schema, array $options = []): mixed
         {
             return [];
