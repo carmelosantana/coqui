@@ -6,6 +6,9 @@ namespace CoquiBot\Coqui\Provider;
 
 use Psr\Http\Message\ResponseInterface as PsrResponseInterface;
 use React\Stream\ReadableStreamInterface;
+use Symfony\Component\HttpClient\Exception\ClientException;
+use Symfony\Component\HttpClient\Exception\RedirectionException;
+use Symfony\Component\HttpClient\Exception\ServerException;
 use Symfony\Contracts\HttpClient\ResponseInterface;
 
 use function React\Async\await;
@@ -44,6 +47,7 @@ final class ReactHttpResponse implements ResponseInterface
     public function getHeaders(bool $throw = true): array
     {
         $psrHeaders = $this->resolve()->getHeaders();
+        $this->throwOnErrorStatus($throw);
 
         // Symfony expects lowercase header names with list<string> values
         $normalized = [];
@@ -56,6 +60,8 @@ final class ReactHttpResponse implements ResponseInterface
 
     public function getContent(bool $throw = true): string
     {
+        $this->throwOnErrorStatus($throw);
+
         if ($this->bufferedContent !== null) {
             return $this->bufferedContent;
         }
@@ -142,6 +148,24 @@ final class ReactHttpResponse implements ResponseInterface
         }
 
         return $body;
+    }
+
+    /**
+     * Throw Symfony's status exception for a 3xx/4xx/5xx when $throw is set, as
+     * the ResponseInterface contract requires of the header and content accessors.
+     */
+    private function throwOnErrorStatus(bool $throw): void
+    {
+        $status = $this->resolve()->getStatusCode();
+        if (!$throw || $status < 300) {
+            return;
+        }
+
+        throw match (true) {
+            $status >= 500 => new ServerException($this),
+            $status >= 400 => new ClientException($this),
+            default => new RedirectionException($this),
+        };
     }
 
     private function resolve(): PsrResponseInterface

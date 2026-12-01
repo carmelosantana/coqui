@@ -47,6 +47,11 @@ function makeSpyBrowser(): array
             // Return self (no clone) — we don't need real timeout behavior in tests
             return $this;
         }
+
+        public function withRejectErrorResponse($obeySuccessCode): static
+        {
+            return $this;
+        }
     };
 
     return [$browser, $captured];
@@ -238,6 +243,11 @@ test('request cancellation is deferred onto the event loop when the token is tri
         }
 
         public function withTimeout($timeout): static
+        {
+            return $this;
+        }
+
+        public function withRejectErrorResponse($obeySuccessCode): static
         {
             return $this;
         }
