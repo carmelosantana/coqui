@@ -39,7 +39,7 @@ Coqui is not limited to coding workflows — any use case that benefits from LLM
 }
 ```
 
-Coqui also supports **automatic failover** — if the primary model fails with a retryable error (429, 5xx), the request transparently retries on configured fallback models.
+Coqui also supports **automatic failover** — if the primary model fails with a retryable error (429, 5xx), the request transparently retries on configured fallback models. Any other provider error ends the turn with the status, such as `Provider error: Provider returned HTTP 401`, followed by the provider's own error message with secrets redacted.
 
 ## <a id="child-agent-delegation"></a> 🔀 Child Agent Delegation
 

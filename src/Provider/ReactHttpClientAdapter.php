@@ -39,7 +39,11 @@ final class ReactHttpClientAdapter implements HttpClientInterface
         array $defaultOptions = [],
         private readonly ?ProcessCancellationToken $cancellationToken = null,
     ) {
-        $this->browser = ($browser ?? new Browser())->withTimeout(CoquiDefaults::HTTP_MAX_TIMEOUT_SECONDS);
+        // Resolve error statuses instead of rejecting them: the Symfony contract
+        // reports a 4xx/5xx through getStatusCode() and the $throw accessors.
+        $this->browser = ($browser ?? new Browser())
+            ->withTimeout(CoquiDefaults::HTTP_MAX_TIMEOUT_SECONDS)
+            ->withRejectErrorResponse(false);
         $this->defaultOptions = $defaultOptions;
     }
 

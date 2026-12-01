@@ -678,3 +678,13 @@ function throwingCredentials(string $throwOn): CoquiBot\Coqui\Contract\Credentia
         }
     };
 }
+
+/** A php-agents streamed-status exception carrying a real (mock) response with $status. */
+function httpStatusException(int $status): \CarmeloSantana\PHPAgents\Exception\HttpStatusException
+{
+    $client = new \Symfony\Component\HttpClient\MockHttpClient(
+        new \Symfony\Component\HttpClient\Response\MockResponse('{"error":"x"}', ['http_code' => $status]),
+    );
+
+    return \CarmeloSantana\PHPAgents\Exception\HttpStatusException::fromResponse($client->request('POST', 'https://provider.test/v1'));
+}

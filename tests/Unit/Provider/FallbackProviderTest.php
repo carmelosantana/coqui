@@ -612,3 +612,23 @@ test('chat and structured do not fall back once the token is cancelled', functio
         ->and(fn() => $provider->structured([], '{}'))->toThrow(\RuntimeException::class, 'HTTP 503')
         ->and($fallback->calls)->toBe([]);
 });
+
+test('streamEvents falls back on a streamed 5xx and cancels the failed response unread', function () {
+    $e = httpStatusException(503);
+    $primary = eventsProvider('primary', [], $e);
+    $fallback = eventsProvider('fallback', [new \CarmeloSantana\PHPAgents\Provider\Stream\TextDelta('from fallback')]);
+
+    $seen = iterator_to_array((new FallbackProvider($primary, [$fallback]))->streamEvents([]), false);
+
+    expect($seen[0]->delta ?? null)->toBe('from fallback')
+        ->and($e->getResponse()->getInfo('canceled'))->toBeTrue();
+});
+
+test('streamEvents rethrows a streamed 401 without falling back', function () {
+    $primary = eventsProvider('primary', [], httpStatusException(401));
+    $fallback = eventsProvider('fallback', []);
+
+    expect(fn() => iterator_to_array((new FallbackProvider($primary, [$fallback]))->streamEvents([]), false))
+        ->toThrow(\CarmeloSantana\PHPAgents\Exception\ClientHttpStatusException::class, 'Provider returned HTTP 401')
+        ->and($fallback->calls)->toBe([]);
+});

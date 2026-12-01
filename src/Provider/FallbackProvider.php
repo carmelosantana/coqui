@@ -8,6 +8,7 @@ use CarmeloSantana\PHPAgents\Contract\CancellationTokenInterface;
 use CarmeloSantana\PHPAgents\Contract\MessageInterface;
 use CarmeloSantana\PHPAgents\Contract\ProviderInterface;
 use CarmeloSantana\PHPAgents\Contract\ToolInterface;
+use CarmeloSantana\PHPAgents\Exception\HttpStatusException;
 use CarmeloSantana\PHPAgents\Provider\Response;
 use CarmeloSantana\PHPAgents\Provider\Stream\StreamEvent;
 use CarmeloSantana\PHPAgents\Provider\Stream\Tick;
@@ -267,6 +268,11 @@ final class FallbackProvider implements ProviderInterface
         $this->guardCancelled($e);
         if (!ProviderErrorClassifier::isRetryable($e)) {
             throw $e;
+        }
+
+        // The error is handled here, so nobody will read the open error body.
+        if ($e instanceof HttpStatusException) {
+            $e->getResponse()->cancel();
         }
     }
 
