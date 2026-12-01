@@ -133,3 +133,15 @@ test('classifies unknown error', function () {
     $e = new \RuntimeException('Something weird happened');
     expect(ProviderErrorClassifier::classify($e))->toBe('unknown');
 });
+
+test('php-agents streamed HTTP status exceptions classify by their status', function (int $status, bool $retryable, string $class) {
+    $e = httpStatusException($status);
+
+    expect(ProviderErrorClassifier::extractStatusCode($e))->toBe($status)
+        ->and(ProviderErrorClassifier::isRetryable($e))->toBe($retryable)
+        ->and(ProviderErrorClassifier::classify($e))->toBe($class);
+})->with([
+    'unauthorized' => [401, false, 'auth_error'],
+    'rate limited' => [429, true, 'rate_limited'],
+    'unavailable' => [503, true, 'server_error'],
+]);
