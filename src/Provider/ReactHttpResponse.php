@@ -23,9 +23,15 @@ use function React\Async\await;
  */
 final class ReactHttpResponse implements ResponseInterface
 {
+    /** An error body is held to this size; callers read only a bounded prefix of it. */
+    private const int ERROR_BODY_MAX_BYTES = 1_048_576;
+
     private ?PsrResponseInterface $resolved = null;
     private ?string $bufferedContent = null;
     private bool $cancelled = false;
+
+    /** @var \React\Promise\PromiseInterface<string>|null The error body being collected since the headers arrived */
+    private ?\React\Promise\PromiseInterface $errorBody = null;
 
     /**
      * @param \React\Promise\PromiseInterface<PsrResponseInterface> $promise
@@ -37,7 +43,19 @@ final class ReactHttpResponse implements ResponseInterface
         private readonly string $url = '',
         private readonly string $method = 'GET',
         private readonly float $startTime = 0.0,
-    ) {}
+    ) {
+        // React streams do not buffer: body bytes that arrive with the headers are
+        // emitted before a caller that only checked the status asks for them. An
+        // error body is small and read later, so start collecting it at once.
+        $this->promise = $promise->then(function (PsrResponseInterface $response): PsrResponseInterface {
+            $body = $response->getBody();
+            if ($response->getStatusCode() >= 300 && $body instanceof ReadableStreamInterface) {
+                $this->errorBody = $this->collect($body, self::ERROR_BODY_MAX_BYTES);
+            }
+
+            return $response;
+        });
+    }
 
     public function getStatusCode(): int
     {
@@ -69,7 +87,9 @@ final class ReactHttpResponse implements ResponseInterface
         $response = $this->resolve();
         $body = $response->getBody();
 
-        if ($body instanceof ReadableStreamInterface) {
+        if ($this->errorBody !== null) {
+            $this->bufferedContent = await($this->errorBody);
+        } elseif ($body instanceof ReadableStreamInterface) {
             $this->bufferedContent = $this->bufferStream($body);
         } else {
             $this->bufferedContent = (string) $body;
@@ -184,6 +204,36 @@ final class ReactHttpResponse implements ResponseInterface
      *
      * Each chunk received suspends the Fiber, letting the event loop run.
      */
+    /**
+     * Collect up to $maxBytes of $stream, closing it once the cap is reached.
+     *
+     * @return \React\Promise\PromiseInterface<string>
+     */
+    private function collect(ReadableStreamInterface $stream, int $maxBytes): \React\Promise\PromiseInterface
+    {
+        $buffer = '';
+        $deferred = new \React\Promise\Deferred();
+
+        $stream->on('data', static function (string $data) use (&$buffer, $maxBytes, $stream): void {
+            $buffer .= substr($data, 0, $maxBytes - strlen($buffer));
+            if (strlen($buffer) >= $maxBytes) {
+                $stream->close();
+            }
+        });
+        $stream->on('close', static function () use ($deferred, &$buffer): void {
+            $deferred->resolve($buffer);
+        });
+        $stream->on('error', static function (\Throwable $e) use ($deferred): void {
+            $deferred->reject($e);
+        });
+
+        if (!$stream->isReadable()) {
+            $deferred->resolve($buffer);
+        }
+
+        return $deferred->promise();
+    }
+
     private function bufferStream(ReadableStreamInterface $stream): string
     {
         $buffer = '';

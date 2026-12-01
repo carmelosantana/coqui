@@ -88,3 +88,26 @@ test('a provider streaming through the React adapter raises php-agents status ex
     'unauthorized' => [401, ClientHttpStatusException::class],
     'unavailable' => [503, ServerHttpStatusException::class],
 ]);
+
+test('an error body that arrives with the headers can still be read after the status check', function () {
+    // A real connection emits the first body bytes in the same tick the headers
+    // resolve; nothing listens yet when the caller only asked for the status.
+    $stream = new ThroughStream();
+    $deferred = new \React\Promise\Deferred();
+    $response = new ReactHttpResponse($deferred->promise(), 'https://provider.test/v1');
+    Loop::futureTick(static function () use ($deferred, $stream): void {
+        $deferred->resolve(new Response(401, ['Content-Type' => 'application/json'], $stream));
+        $stream->end('{"error":{"message":"Invalid API key"}}');
+    });
+
+    expect($response->getStatusCode())->toBe(401);
+    \React\Async\delay(0.01);
+
+    expect($response->getContent(false))->toBe('{"error":{"message":"Invalid API key"}}');
+});
+
+test('an error body is held to one MiB', function () {
+    $response = new ReactHttpResponse(\React\Promise\resolve(streamedErrorResponse(500, str_repeat('x', 2_000_000))));
+
+    expect(strlen($response->getContent(false)))->toBe(1_048_576);
+});
