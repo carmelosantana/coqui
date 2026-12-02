@@ -15,6 +15,11 @@ The API is built on ReactPHP and runs as a long-lived PHP process. It shares the
 
 ## Changelog
 
+- The `POST /api/v1/sessions/{id}/messages` SSE stream carries only `token`, `tool_call`, `tool_result`, `question`, a terminal `done` (the turn record), and an `error` frame when the stream itself fails. There is no `connected` or `complete` frame; the rich turn result is the `?stream=false` body. Frames carry `id:` cursors for `Last-Event-ID` reconnects.
+- Session requests and filters use `persona_id`, not `persona`. `POST /api/v1/sessions` ignores `model`; set it with `PATCH`.
+- `PATCH /api/v1/sessions/{id}` accepts only `title`, `pinned`, `status`, `model`, and `workspace`, rejects unknown fields with `422`, and honours `If-Match` (`409 version_conflict`).
+- A persona-session conflict is `409 conflict` (there is no `persona_session_active` code). `GET /api/v1/sessions` returns a cursor page (`data`, `next_cursor`).
+- A stopped turn records a `cancelled` turn event instead of an `error` event reading `Task cancelled`.
 - Added the Core turn-scoped answer path `POST /api/v1/sessions/{id}/turns/{turnId}/answer` (`submitTurnAnswer`): a client answers a turn's blocking `ask_user` question here after the `question` SSE frame (which now carries `data.question_id`), without the optional `questions` profile.
 - Added structured questions: `GET /api/v1/sessions/{id}/questions`, `POST /api/v1/sessions/{id}/questions/{questionId}/answer`, and the `question` SSE turn-event (see [Questions](#questions) and [QUESTIONS.md](QUESTIONS.md)).
 - Session objects no longer include `channel`/`channel_bound`; `session_origin` is never `channel`.
@@ -187,19 +192,19 @@ The `code` field is a stable machine-readable string that clients can branch on 
 | `session_not_found` | 404 | Session does not exist |
 | `turn_not_found` | 404 | Turn does not exist |
 | `role_not_found` | 404 | Role does not exist |
-| `credential_not_found` | 404 | Credential does not exist |
+| `content_not_found` | 404 | No content blob for that `content_ref` |
 | `question_not_found` | 404 | Question does not exist in this session |
-| `validation_error` | 400 | Invalid input data |
+| `validation_error` | 400 | Invalid input data. Strict bodies (for example `PATCH /api/v1/sessions/{id}`) return it with `422` |
 | `missing_field` | 400 | Required field not provided |
 | `invalid_format` | 400 | Field value has wrong format |
 | `question_invalid_answer` | 422 | Answer is not valid for this question |
-| `conflict` | 409 | Resource already exists |
+| `conflict` | 409 | Request conflicts with current state, including an active persona session that needs confirmed closure |
 | `agent_busy` | 409 | Session already has an active agent run |
-| `persona_session_active` | 409 | A personaScoped session is already active and the client must confirm closure before creating or reassigning a fresh one |
 | `group_session_active` | 409 | A group session with the requested composition is already active and the client must confirm closure before forcing a fresh composition session |
 | `role_builtin` | 409 | Cannot modify a built-in role |
 | `role_reserved` | 409 | Cannot create a role with a reserved name |
 | `session_closed` | 409 | Session is closed and read-only; mutating session-scoped requests are rejected |
+| `version_conflict` | 409 | The `If-Match` version is stale |
 | `unauthorized` | 401 | Missing or invalid API key |
 | `forbidden` | 403 | Access denied |
 | `rate_limited` | 429 | Too many requests |
@@ -207,7 +212,7 @@ The `code` field is a stable machine-readable string that clients can branch on 
 | `unsupported_media_type` | 415 | Content-Type must be application/json |
 | `internal_error` | 500 | Internal server error |
 
-HTTP status codes follow standard conventions.
+This is the full set (`src/Api/ApiErrorCode.php`). The listed status is the default; a handler may override it, as noted.
 
 ## Client Workflow
 
@@ -229,13 +234,13 @@ Use this document as the canonical HTTP API reference. The current API is best s
 2. Prefer `POST /api/v1/sessions/resolve` for sticky app sessions, or `POST /api/v1/sessions` when you explicitly need a fresh conversation.
 3. Upload files with `POST /api/v1/sessions/{id}/files` before sending a prompt when the turn needs images or document context.
 4. Call `POST /api/v1/sessions/{id}/messages` to send prompts.
-5. Prefer SSE for interactive clients so you can surface iterations, tool calls, warnings, and completion metadata in real time.
+5. Prefer SSE for interactive clients so you can surface text tokens, tool calls, questions, and the final turn record in real time.
 6. Use `GET /api/v1/sessions/{id}/messages`, `GET /api/v1/sessions/{id}/turns`, and the read-oriented inspection endpoints for history, audit, and runtime visibility.
 
 ### Streaming vs Blocking
 
-- Default behavior is `text/event-stream` with an initial `connected` event followed by agent lifecycle events and a final `complete` event.
-- Add `?stream=false` when your client wants one blocking JSON response instead of incremental updates.
+- Default behavior is `text/event-stream`: `token`, `tool_call`, `tool_result`, and `question` frames, then one terminal `done` frame carrying the turn record. There is no handshake frame.
+- Add `?stream=false` when your client wants one blocking JSON response with the full turn result (usage, context, file edits, errors) instead of incremental updates.
 - Only one active run is allowed per session; concurrent prompts to the same session return `409 agent_busy`.
 
 ### Concurrency Rules
@@ -268,6 +273,8 @@ Use session file uploads when your client needs to attach images or documents to
 
 Liveness check. Does **not** require authentication.
 
+`workspace_id` and `database_id` are short path fingerprints. `active_tasks`/`pending_tasks`, `schedules`, and `restart` appear only when the matching manager is running.
+
 **Response `200`**
 
 ```json
@@ -276,6 +283,21 @@ Liveness check. Does **not** require authentication.
   "version": "dev",
   "uptime_seconds": 3421,
   "active_sessions": 1,
+  "workspace_id": "3f2a9c1d8e7b6a50",
+  "database_id": "9b8c7d6e5f4a3b21",
+  "managers": {
+    "tasks": { "available": true, "ready": true, "last_tick_at": "2026-04-22T21:56:20Z" },
+    "loops": { "available": true, "ready": true, "last_tick_at": "2026-04-22T21:56:20Z", "last_reconcile_at": "2026-04-22T21:55:00Z" }
+  },
+  "active_tasks": 0,
+  "pending_tasks": 0,
+  "schedules": {
+    "total": 2,
+    "enabled": 1,
+    "disabled": 1,
+    "total_runs": 14,
+    "next_run_at": "2026-04-23T08:00:00Z"
+  },
   "restart": {
     "required": false,
     "reason": null,
@@ -294,7 +316,7 @@ Liveness check. Does **not** require authentication.
 
 A session is a persistent conversation context. Messages and turns are scoped to a session.
 
-Persona-scoped sessions enforce a single active interactive conversation per persona. `POST /api/v1/sessions/resolve` keeps the newest active personaScoped session and archives/closes older duplicates automatically. `POST /api/v1/sessions` remains the fresh-conversation endpoint, but when a personaScoped session is already active it returns `409 persona_session_active` until the client explicitly confirms closure of that active personaScoped session.
+Persona-scoped sessions enforce a single active interactive conversation per persona. `POST /api/v1/sessions/resolve` keeps the newest active personaScoped session and archives/closes older duplicates automatically. `POST /api/v1/sessions` remains the fresh-conversation endpoint, but when a personaScoped session is already active it returns `409 conflict` until the client explicitly confirms closure of that active personaScoped session.
 
 Group sessions are orchestrator-managed interactive sessions identified by a normalized member composition. Create or resolve them by setting `group_enabled=true` and passing a `members` array. `POST /api/v1/sessions/resolve` reuses the active group session for the same member composition, while `POST /api/v1/sessions` forces a fresh one and returns `409 group_session_active` unless the client explicitly confirms closure of the conflicting active composition.
 
@@ -303,8 +325,39 @@ Session lifecycle fields have distinct meanings:
 - `closed` is the mutability state. Closed sessions are terminal and read-only: prompts, message deletion, file uploads/deletes, project reassignment, session metadata updates, and session-bound task or loop attachment are rejected with `409 session_closed`.
 - `archived` is the discovery state. Archived sessions are hidden from active listings by default but remain fully inspectable through the read endpoints.
 - In the current persona-rollover flow, archived sessions are also closed. A session may be closed without being archived if Coqui needs a terminal but still explicitly visible record.
+- `PATCH` with `status: "archived"` archives without closing, so the session stays writable. `status: "closed"` closes without archiving. A closed session cannot be reopened through `PATCH`, because closed sessions reject it with `409 session_closed`.
 
 Hidden sessions are internal execution lanes for background work. They are excluded from session listings and other user-facing session inspection endpoints even when a client already knows the raw session ID. Visible session payloads now include a derived `session_origin` label: `user` for ordinary interactive sessions. Hidden background sessions resolve internally as `background` but are not returned by the user-facing session endpoints.
+
+#### Session object
+
+Session endpoints return the stored session row. Its fields are:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | Session ID |
+| `persona_id` | string or `null` | Owning persona; `null` for unpersonaScoped and group sessions |
+| `model_role` | string | Role the session runs as |
+| `model` | string or `null` | Model override; `null` means inherit from the role |
+| `title` | string or `null` | Session title |
+| `active_project_id` | string or `null` | Active project, if any |
+| `kind` | string | `chat` or `loop_workscope` |
+| `pinned` | bool | Pinned flag (`0`/`1` on create, resolve, and member responses) |
+| `workspace` | string or `null` | Rooted workspace path, if set |
+| `version` | int | Optimistic-concurrency version; each applied `PATCH` adds one |
+| `status` | string | `active`, `closed`, or `archived` |
+| `is_closed`, `is_archived` | int | Raw lifecycle flags (`0`/`1`) |
+| `closed_at`, `archived_at`, `closure_reason` | string or `null` | Lifecycle metadata |
+| `session_type` | string | `interactive` or `group` |
+| `visibility` | string | Always `visible` on these endpoints |
+| `session_origin` | string | `user` for surfaced sessions |
+| `group_enabled` | int | `1` for group sessions |
+| `group_composition_key`, `group_max_rounds` | string/int or `null` | Group settings |
+| `group_member_count` | int | Number of group members |
+| `group_members` | object[] | Group roster as `{persona_id, order, joined_at}`. Empty in list rows |
+| `members` | string[] | Owner persona plus group members. Only on `GET /api/v1/sessions` and `GET /api/v1/sessions/{id}` |
+| `token_count` | int | Cumulative tokens |
+| `created_at`, `updated_at` | string | Timestamps |
 
 #### `GET /api/v1/sessions`
 
@@ -316,37 +369,53 @@ This endpoint is user-facing and only returns surfaced sessions (`visibility = v
 
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
-| `limit` | int | `50` | Max sessions to return (capped at 200) |
+| `limit` | int | `50` | Page size (capped at 100) |
+| `cursor` | string | unset | `next_cursor` from the previous page |
 | `status` | string | `"active"` | Filter by lifecycle state: `active`, `closed`, `archived`, or `all` |
 | `include_closed` | bool | `false` | Legacy alias for `status=all` when `status` is omitted |
-| `persona` | string | unset | Filter by persona scope. Use a persona name like `caelum` or `none` for unpersonaScoped sessions only |
+| `persona_id` | string | unset | Filter by persona scope. Use a persona name like `caelum`, or `none` for unpersonaScoped sessions only |
 
-Each returned session also includes `session_origin`, which is `user` for ordinary interactive sessions or `background` for hidden background sessions.
+The server pages over the 200 most recently updated sessions that match.
 
 **Response `200`**
 
 ```json
 {
-  "sessions": [
+  "data": [
     {
       "id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
       "model_role": "orchestrator",
       "model": "openai/gpt-5",
+      "title": "Refactor auth",
+      "persona_id": "caelum",
       "active_project_id": null,
-      "status": "active",
+      "kind": "chat",
+      "pinned": false,
+      "workspace": null,
+      "version": 3,
+      "created_at": "2026-02-16T14:30:00+00:00",
+      "updated_at": "2026-02-16T15:45:12+00:00",
+      "token_count": 12450,
+      "visibility": "visible",
+      "group_enabled": 0,
+      "group_composition_key": null,
+      "group_max_rounds": null,
       "is_closed": 0,
       "is_archived": 0,
       "closed_at": null,
       "archived_at": null,
       "closure_reason": null,
-      "created_at": "2026-02-16T14:30:00+00:00",
-      "updated_at": "2026-02-16T15:45:12+00:00",
-      "token_count": 12450
+      "group_member_count": 0,
+      "session_type": "interactive",
+      "session_origin": "user",
+      "status": "active",
+      "group_members": [],
+      "members": ["caelum"]
     }
   ],
-  "count": 1,
+  "next_cursor": null,
   "status": "active",
-  "persona": null,
+  "persona_id": null,
   "counts": {
     "active": 1,
     "closed": 3,
@@ -356,9 +425,11 @@ Each returned session also includes `session_origin`, which is `user` for ordina
 }
 ```
 
+`persona_id` echoes the filter (`"none"` for the unpersonaScoped filter, `null` when unfiltered). `counts` covers all surfaced sessions, not just this page. An unknown persona or status returns `400 validation_error`.
+
 Use `GET /api/v1/sessions?status=archived` to browse historical conversations without making them active again. Once you have a session ID, the normal read endpoints such as `GET /api/v1/sessions/{id}`, `GET /api/v1/sessions/{id}/messages`, and `GET /api/v1/sessions/{id}/turns` continue to work for archived history.
 
-Use `GET /api/v1/sessions?persona=caelum&status=all` to browse a single persona scope, or `GET /api/v1/sessions?persona=none&status=all` to browse only unpersonaScoped sessions.
+Use `GET /api/v1/sessions?persona_id=caelum&status=all` to browse a single persona scope, or `GET /api/v1/sessions?persona_id=none&status=all` to browse only unpersonaScoped sessions.
 
 #### `POST /api/v1/sessions`
 
@@ -371,12 +442,12 @@ This endpoint always creates a fresh session. For REPL-style "resume the last ac
 ```json
 {
   "model_role": "orchestrator",
-  "persona": "caelum",
+  "persona_id": "caelum",
   "confirm_close_active_persona_session": true
 }
 ```
 
-Group-session requests use the same endpoint with a group scope instead of `persona`:
+Group-session requests use the same endpoint with a group scope instead of `persona_id`:
 
 ```json
 {
@@ -389,15 +460,17 @@ Group-session requests use the same endpoint with a group scope instead of `pers
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `model_role` | string | No | `"orchestrator"` | Role to resolve the model from config. Must be a known role. |
-| `persona` | string | No | `null` | Personality persona name. Must match a `personas/{name}/soul.md` in the workspace. |
-| `group_enabled` | bool | No | `false` | When `true`, create a group session instead of a single-persona or unpersonaScoped session. Group sessions must remain orchestrator-managed. |
-| `members` | array<string> | When `group_enabled=true` | — | Group member persona names. Must be unique, known personas. |
+| `model_role` | string | No | `"orchestrator"` | Role to resolve the model from config. Must be a known role the persona allows. |
+| `persona_id` | string | No | `null` | Personality persona name. Must match a `personas/{name}/soul.md` in the workspace. |
+| `group_enabled` | bool | No | `false` | When `true`, create a group session instead of a single-persona or unpersonaScoped session. Group sessions must use the `orchestrator` role and cannot take `persona_id`. |
+| `members` | array<string> | When `group_enabled=true` | — | Group member persona names. At least two, unique, known personas. Rejected when `group_enabled` is not `true`. |
 | `group_max_rounds` | int | No | `3` | Max same-turn coordination rounds for a group session. Minimum `1`. |
-| `confirm_close_active_persona_session` | bool | No | `false` | Required when `persona` already has an active interactive session and the client explicitly wants to close/archive it before starting a fresh one |
+| `confirm_close_active_persona_session` | bool | No | `false` | Required when `persona_id` already has an active interactive session and the client explicitly wants to close/archive it before starting a fresh one |
 | `confirm_close_active_group_session` | bool | No | `false` | Required when the requested group composition already has another active interactive session and the client explicitly wants to close/archive it before forcing a fresh one |
 
-Successful session create and resolve responses now include:
+The model is always resolved from the role. A `model` field is ignored here; set it afterwards with `PATCH /api/v1/sessions/{id}`.
+
+Create and resolve responses are the [session object](#session-object) plus:
 
 - `created`: whether this request created a new session or reused an existing one
 - `closed_session_ids`: any older conflicting sessions that were closed/archived as part of the operation
@@ -409,47 +482,32 @@ Successful session create and resolve responses now include:
   "id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
   "model_role": "orchestrator",
   "model": "openai/gpt-5",
-  "persona": "caelum",
+  "title": null,
+  "persona_id": "caelum",
   "active_project_id": null,
+  "kind": "chat",
+  "pinned": 0,
+  "workspace": null,
+  "version": 1,
+  "status": "active",
+  "session_type": "interactive",
+  "group_members": [],
+  "token_count": 0,
   "created": true,
   "closed_session_ids": []
 }
 ```
 
-**Response `201`** — group session created:
-
-```json
-{
-  "id": "b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6",
-  "model_role": "orchestrator",
-  "model": "openai/gpt-5",
-  "persona": null,
-  "group_enabled": 1,
-  "group_max_rounds": 4,
-  "group_members": [
-    {
-      "persona": "caelum",
-      "position": 0
-    },
-    {
-      "persona": "nova",
-      "position": 1
-    }
-  ],
-  "active_project_id": null,
-  "created": true,
-  "closed_session_ids": ["a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"]
-}
-```
+The example is trimmed; the full field set is in [Session object](#session-object). A group session carries `group_enabled: 1`, its `group_composition_key`, `group_max_rounds`, and `group_members` entries such as `{"persona_id": "caelum", "order": 0, "joined_at": "..."}`.
 
 **Response `409`** — active personaScoped session must be confirmed first:
 
 ```json
 {
   "error": "Persona \"caelum\" already has an active session. Confirm closure before starting or reassigning a fresh session.",
-  "code": "persona_session_active",
+  "code": "conflict",
   "details": {
-    "persona": "caelum",
+    "persona_id": "caelum",
     "active_session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
     "active_session_count": 1,
     "confirm_field": "confirm_close_active_persona_session"
@@ -461,11 +519,13 @@ Successful session create and resolve responses now include:
 
 ```json
 {
-  "error": "Group session composition already has an active session. Confirm closure before starting a fresh group session.",
+  "error": "An active group session already exists for this exact member composition. Confirm closure before creating or editing into a duplicate group.",
   "code": "group_session_active",
   "details": {
+    "group_composition_key": "caelum|nova",
     "members": ["caelum", "nova"],
     "active_session_id": "b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6",
+    "active_session_count": 1,
     "confirm_field": "confirm_close_active_group_session"
   }
 }
@@ -475,7 +535,7 @@ Successful session create and resolve responses now include:
 
 ```json
 {
-  "error": "Unknown model_role 'nonexistent'. Available roles: orchestrator, coder",
+  "error": "Unknown role \"nonexistent\". Use GET /api/v1/config/roles to see available roles.",
   "code": "validation_error"
 }
 ```
@@ -486,8 +546,8 @@ Resolve the latest interactive session for a scope, or create one if none exists
 
 This mirrors REPL startup behavior:
 
-- Omit `persona` to target the unpersonaScoped interactive session pool.
-- Pass `persona` to target a persona-specific interactive session pool.
+- Omit `persona_id` to target the unpersonaScoped interactive session pool.
+- Pass `persona_id` to target a persona-specific interactive session pool.
 - Hidden worker sessions are excluded from ordinary reuse.
 - If multiple active interactive sessions exist for the same persona, Coqui keeps the newest one and archives/closes the older duplicates before responding.
 
@@ -496,7 +556,7 @@ This mirrors REPL startup behavior:
 ```json
 {
   "model_role": "orchestrator",
-  "persona": "caelum"
+  "persona_id": "caelum"
 }
 ```
 
@@ -512,57 +572,29 @@ Group-session resolve requests use the same endpoint:
 
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
-| `model_role` | string | No | `"orchestrator"` | Role used only when a new session must be created. Existing scoped sessions keep their stored role and model. |
-| `persona` | string | No | `null` | Personality persona scope. Omit to resolve the unpersonaScoped session pool. |
+| `model_role` | string | No | `"orchestrator"` | Role used only when a new session must be created. A reused session keeps its role unless the persona no longer allows it, in which case it falls back to `orchestrator`. |
+| `persona_id` | string | No | `null` | Personality persona scope. Omit to resolve the unpersonaScoped session pool. |
 | `group_enabled` | bool | No | `false` | When `true`, resolve the group-session pool for the supplied member composition. |
 | `members` | array<string> | When `group_enabled=true` | — | Group member persona names. Order is normalized, so the same set resolves the same active session. |
 | `group_max_rounds` | int | No | `3` | Used only when a new group session must be created. Existing sessions keep their stored round cap. |
 
-**Response `200`** — existing session reused:
+**Response `200`** — existing session reused. **Response `201`** — new session created. Both bodies are the [session object](#session-object) plus `created` and `closed_session_ids`, as for `POST /api/v1/sessions`:
 
 ```json
 {
   "id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
-  "model_role": "orchestrator",
-  "model": "openai/gpt-5",
-  "persona": "caelum",
-  "active_project_id": null,
+  "persona_id": "caelum",
+  "status": "active",
   "created": false,
   "closed_session_ids": ["f0e1d2c3b4a5968778695a4b3c2d1e0f"]
 }
 ```
 
-**Response `201`** — new session created:
-
-```json
-{
-  "id": "b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6",
-  "model_role": "orchestrator",
-  "model": "openai/gpt-5",
-  "persona": null,
-  "group_enabled": 1,
-  "group_max_rounds": 4,
-  "group_members": [
-    {
-      "persona": "caelum",
-      "position": 0
-    },
-    {
-      "persona": "nova",
-      "position": 1
-    }
-  ],
-  "active_project_id": null,
-  "created": true,
-  "closed_session_ids": []
-}
-```
+(Trimmed to the fields that matter here.)
 
 #### `GET /api/v1/sessions/{id}`
 
-Returns one surfaced session. Hidden background sessions are treated as not found on this user-facing endpoint.
-
-Get session details.
+Returns one surfaced session as a [session object](#session-object), including `members` and the full `group_members` roster. Hidden background sessions are treated as not found on this user-facing endpoint.
 
 **Response `200`**
 
@@ -571,21 +603,30 @@ Get session details.
   "id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
   "model_role": "orchestrator",
   "model": "openai/gpt-5",
-  "persona": "caelum",
+  "title": "Refactor auth",
+  "persona_id": "caelum",
+  "active_project_id": "p1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+  "kind": "chat",
+  "pinned": false,
+  "workspace": null,
+  "version": 3,
   "status": "active",
   "is_closed": 0,
   "is_archived": 0,
   "closed_at": null,
   "archived_at": null,
   "closure_reason": null,
-  "active_project_id": "p1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+  "session_type": "interactive",
+  "session_origin": "user",
+  "group_members": [],
+  "members": ["caelum"],
   "created_at": "2026-02-16T14:30:00+00:00",
   "updated_at": "2026-02-16T15:45:12+00:00",
   "token_count": 12450
 }
 ```
 
-Group sessions include `group_enabled`, `group_max_rounds`, `group_composition_key`, and `group_members` in the returned session payload.
+(Trimmed; see [Session object](#session-object) for every field.)
 
 #### `GET /api/v1/sessions/{id}/summary`
 
@@ -597,7 +638,7 @@ Return a compact dashboard view for a session without fetching every child colle
 {
   "session": {
     "id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
-    "persona": "caelum",
+    "persona_id": "caelum",
     "status": "active"
   },
   "counts": {
@@ -618,15 +659,16 @@ Return a compact dashboard view for a session without fetching every child colle
     "artifacts": {
       "total": 2,
       "persistent": 1,
-      "by_stage": {
-        "draft": 1,
-        "final": 1
+      "by_type": {
+        "code": 1,
+        "plan": 1
       }
     }
   },
   "latest_turn": {
-    "id": "turn_123",
+    "id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
     "turn_number": 4,
+    "status": "completed",
     "content": "Summary complete",
     "tools_used": ["read_file", "apply_patch"],
     "created_at": "2026-02-16T15:43:00+00:00",
@@ -637,6 +679,8 @@ Return a compact dashboard view for a session without fetching every child colle
   "latest_activity_at": "2026-02-16T15:45:12+00:00"
 }
 ```
+
+`session` is the full stored [session object](#session-object) (without `members`) and `latest_turn` is a full [turn record](#get-apiv1sessionsidturns); both are trimmed here. `persistent` counts artifacts linked to a project.
 
 **Response `404`**
 
@@ -649,66 +693,58 @@ Return a compact dashboard view for a session without fetching every child colle
 
 #### `PATCH /api/v1/sessions/{id}`
 
-Update session metadata. Supports renaming the title, updating the role, changing the persona scope for non-group sessions, and updating `group_max_rounds` for existing group sessions.
+Update session metadata. Persona, role, and group settings are fixed after creation; use the member endpoints below for group rosters.
 
-Closed or archived sessions are read-only. This endpoint returns `409 session_closed` when clients try to modify them.
+Closed sessions are read-only. This endpoint returns `409 session_closed` when clients try to modify them.
 
 **Request Body**
 
 ```json
 {
   "title": "My refactoring session",
-  "persona": "caelum",
-  "confirm_close_active_persona_session": true
-}
-```
-
-Group-session patch example:
-
-```json
-{
-  "group_max_rounds": 5
+  "pinned": true,
+  "model": "anthropic/claude-sonnet-4"
 }
 ```
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `title` | string | No | New session title (cannot be empty) |
-| `model_role` | string | No | Update the stored role and re-resolve the model |
-| `persona` | string | No | Set or clear the session persona (`""` clears it) |
-| `group_max_rounds` | int | No | Update the round cap for an existing group session |
-| `confirm_close_active_persona_session` | bool | No | Required when reassigning an active session into a persona that already has another active interactive session |
+| `pinned` | bool | No | Pin or unpin the session |
+| `status` | string | No | `active`, `archived`, or `closed` (see the lifecycle notes above) |
+| `model` | string or `null` | No | Model override. `null` clears it so the session inherits from its role |
+| `workspace` | string or `null` | No | Rooted workspace. Must be an existing directory inside the Coqui workspace or a read-write mount. `null` or `""` clears it |
 
-Group-session constraints:
+Send at least one field. Any other key, an empty body, or a body that is not a JSON object returns `422 validation_error`. An unknown key reads `Unexpected field(s): …` with `details.unexpected_fields`.
 
-- `model_role` must remain `orchestrator`.
-- `persona` cannot be assigned to a group session.
-- `group_enabled` cannot be toggled after session creation.
-- `members` cannot be patched here; use the dedicated member endpoints below.
+Send `If-Match: <version>` (the session's `version`, optionally quoted or `W/`-prefixed) to guard the write. A stale version returns `409 version_conflict` with `details: {expected, actual}` and changes nothing. Each applied `PATCH` increments `version` by one.
 
 **Response `200`**
 
-Returns the updated session object:
+Returns the updated stored [session object](#session-object) (without `members`):
 
 ```json
 {
   "id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
   "model_role": "orchestrator",
-  "model": "openai/gpt-5",
+  "model": "anthropic/claude-sonnet-4",
   "title": "My refactoring session",
-  "active_project_id": null,
-  "created_at": "2026-02-16T14:30:00+00:00",
-  "updated_at": "2026-02-16T15:45:12+00:00",
-  "token_count": 12450
+  "pinned": 1,
+  "version": 4,
+  "status": "active",
+  "updated_at": "2026-02-16T15:45:12+00:00"
 }
 ```
 
-**Response `400`** — empty title:
+(Trimmed.)
+
+**Response `422`** — empty title:
 
 ```json
 {
-  "error": "Title cannot be empty",
-  "code": "missing_field"
+  "error": "title cannot be empty",
+  "code": "validation_error",
+  "details": { "field": "title" }
 }
 ```
 
@@ -723,7 +759,7 @@ Returns the updated session object:
 
 #### `GET /api/v1/sessions/{id}/members`
 
-Return the normalized member list for a group session.
+Return the normalized member list for a group session. A non-group session returns `400 validation_error`.
 
 **Response `200`**
 
@@ -735,12 +771,14 @@ Return the normalized member list for a group session.
   "group_max_rounds": 4,
   "members": [
     {
-      "persona": "caelum",
-      "position": 0
+      "persona_id": "caelum",
+      "order": 0,
+      "joined_at": "2026-02-16T14:30:00+00:00"
     },
     {
-      "persona": "nova",
-      "position": 1
+      "persona_id": "nova",
+      "order": 1,
+      "joined_at": "2026-02-16T14:30:00+00:00"
     }
   ],
   "count": 2
@@ -762,26 +800,26 @@ Replace the full member list for an existing group session.
 
 #### `POST /api/v1/sessions/{id}/members`
 
-Add one member to an existing group session.
+Add one member to an existing group session. Adding an existing member returns `409 conflict`.
 
 **Request Body**
 
 ```json
 {
-  "persona": "iris",
+  "persona_id": "iris",
   "confirm_close_active_group_session": true
 }
 ```
 
 #### `DELETE /api/v1/sessions/{id}/members/{persona}`
 
-Remove one member from an existing group session.
+Remove one member from an existing group session. Removing a non-member returns `404 not_found`; a group must keep at least two members (`400 validation_error`). An optional JSON body may carry `confirm_close_active_group_session`.
 
-For the mutating member endpoints, the response body is the updated session object. If the requested membership change would collide with another active group session composition, Coqui returns `409 group_session_active` until the client confirms closure with `confirm_close_active_group_session=true`.
+For the mutating member endpoints, the response body is the updated stored [session object](#session-object). If the requested membership change would collide with another active group session composition, Coqui returns `409 group_session_active` until the client confirms closure with `confirm_close_active_group_session=true`. Closed sessions return `409 session_closed`.
 
 #### `DELETE /api/v1/sessions/{id}`
 
-Delete a session and all its associated data.
+Delete a session and all its associated data. Session-only artifact files are removed with it.
 
 **Response `200`**
 
@@ -792,9 +830,11 @@ Delete a session and all its associated data.
 }
 ```
 
+A session that owns project-linked artifacts returns `409 conflict` (`Session has project-linked artifacts. Detach them from the project first.`) and nothing is deleted. Closed sessions return `409 session_closed`.
+
 #### `GET /api/v1/sessions/{id}/project`
 
-Get the session's active project, if one is set.
+Get the session's active project, if one is set. This route and `PATCH /api/v1/sessions/{id}/project` are registered only when the server has a project store, which a normal boot provides.
 
 **Response `200`**
 
@@ -810,6 +850,8 @@ Get the session's active project, if one is set.
   }
 }
 ```
+
+`project` is the stored project record (trimmed here), or `null` when none is active.
 
 #### `PATCH /api/v1/sessions/{id}/project`
 
@@ -837,9 +879,9 @@ Alternative clear form:
 | `project_slug` | string | No | Project slug to activate |
 | `clear` | bool | No | Clear the active project instead of setting one |
 
-Provide exactly one of `project_id`, `project_slug`, or `clear=true`.
+Provide exactly one of `project_id`, `project_slug`, or `clear=true`. Combining them returns `400 validation_error`; providing none returns `400 missing_field`; an unknown project returns `404 not_found`. The response has the same shape as `GET`.
 
-Closed or archived sessions are read-only. This endpoint returns `409 session_closed` when clients try to modify them.
+Closed sessions are read-only. This endpoint returns `409 session_closed` when clients try to modify them.
 
 #### Conversation Summarization
 
@@ -860,7 +902,7 @@ Conversation summarization is currently REPL-first and agent-tool driven. The HT
 
 Reads message history for one surfaced session. Hidden background sessions are treated as not found on this user-facing endpoint.
 
-List all messages in a session, ordered chronologically.
+List all messages in a session, ordered chronologically. `tool_calls` is the stored JSON string (or `null`). `attachments` lists the typed `{content_ref, mime_type}` references sent with the message and is `[]` when there are none.
 
 **Response `200`**
 
@@ -869,39 +911,46 @@ List all messages in a session, ordered chronologically.
   "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
   "messages": [
     {
-      "id": "m1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+      "id": "m1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+      "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "turn_id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
       "role": "user",
       "content": "List the files in the current directory",
       "tool_calls": null,
       "tool_call_id": null,
-      "created_at": "2026-02-16T14:30:05+00:00"
+      "actor_name": null,
+      "actor_role": null,
+      "created_at": "2026-02-16T14:30:05+00:00",
+      "attachments": []
     },
     {
-      "id": "m2a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+      "id": "m2a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+      "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "turn_id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
       "role": "assistant",
       "content": "I'll list the files for you.",
       "tool_calls": "[{\"id\":\"call_abc\",\"name\":\"list_dir\",\"arguments\":{\"path\":\".\"}}]",
       "tool_call_id": null,
-      "created_at": "2026-02-16T14:30:07+00:00"
+      "actor_name": null,
+      "actor_role": null,
+      "created_at": "2026-02-16T14:30:07+00:00",
+      "attachments": []
     },
     {
-      "id": "m3a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+      "id": "m3a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+      "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "turn_id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
       "role": "tool",
       "content": "README.md\nsrc/\ntests/\ncomposer.json",
       "tool_calls": null,
       "tool_call_id": "call_abc",
-      "created_at": "2026-02-16T14:30:08+00:00"
-    },
-    {
-      "id": "m4a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
-      "role": "assistant",
-      "content": "Here are the files in the current directory:\n\n- README.md\n- src/\n- tests/\n- composer.json",
-      "tool_calls": null,
-      "tool_call_id": null,
-      "created_at": "2026-02-16T14:30:10+00:00"
+      "actor_name": null,
+      "actor_role": null,
+      "created_at": "2026-02-16T14:30:08+00:00",
+      "attachments": []
     }
   ],
-  "count": 4
+  "count": 3
 }
 ```
 
@@ -909,9 +958,9 @@ List all messages in a session, ordered chronologically.
 
 Send a prompt to the agent. This is the **core endpoint** for interacting with Coqui.
 
-By default, the response is a **Server-Sent Event (SSE) stream** that delivers real-time updates as the agent works (tool calls, results, content, etc.). Append `?stream=false` for a blocking JSON response.
+By default, the response is a **Server-Sent Event (SSE) stream** that delivers text tokens, tool calls, tool results, and questions as the agent works, then the final turn record. Append `?stream=false` for a blocking JSON response with the full turn result.
 
-To stop a turn, close the connection. The server sends `SIGTERM` to the turn's `turn:run` process, which stops between streamed chunks and records the turn as `failed` with error `Cancelled via SIGTERM`.
+To stop a turn, close the connection (this also applies to `?stream=false`). The server sends `SIGTERM` to the turn's `turn:run` process, which stops between streamed chunks. The turn process is marked `failed` with error `Cancelled via SIGTERM`, a `cancelled` turn event is stored, and the stored `complete` result carries `error: "Cancelled"`. The `turns` row itself is still finalized with status `completed`, so check the stored events to tell a stopped turn apart.
 
 **Request Body**
 
@@ -927,7 +976,7 @@ To stop a turn, close the connection. The server sends `SIGTERM` to the turn's `
 | `prompt` | string | Yes | The user prompt to send to the agent |
 | `attachments` | object[] | No | Typed `attachment.json` references (`{content_ref, mime_type}`) to content-addressed blobs from prior uploads (see [Files](#files)) |
 
-When `attachments` are provided, each `content_ref` is resolved from the content-addressed store and attached to the message. Image blobs (JPEG, PNG, GIF, WebP) are sent to the LLM as vision content. Text and document blobs are read and injected as context blocks in the prompt. An unknown `content_ref` is rejected with `404 content_not_found`.
+When `attachments` are provided, each `content_ref` is resolved from the content-addressed store and attached to the message. Image blobs (JPEG, PNG, GIF, WebP) are sent to the LLM as vision content. Text and document blobs are read and injected as context blocks in the prompt. An unknown `content_ref` is rejected with `404 content_not_found`; an entry without a string `content_ref` is rejected with `400 validation_error`.
 
 Closed sessions reject new prompts with `409 session_closed`. The same read-only guard also applies to message deletion and the other session-scoped mutation endpoints. This gives clients a clean handoff state after a personaScoped conversation has been archived and closed.
 
@@ -936,56 +985,108 @@ Closed sessions reject new prompts with `409 session_closed`. The same read-only
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
 | `stream` | string | `"true"` | Set to `"false"` for a blocking JSON response |
+| `since` | string | unset | SSE cursor; the stream sends only frames after it. `since_id` is a legacy alias. The `Last-Event-ID` header takes precedence over both |
 
 **Response `200` (SSE Stream)**
 
-The response uses `Content-Type: text/event-stream`. Each event follows the SSE format:
+The response uses `Content-Type: text/event-stream`. Each frame follows the SSE format:
 
 ```
+id: <cursor>
 event: <event_type>
 data: <json_payload>
 
 ```
 
-Events are separated by a blank line. The stream ends when the `complete` event is sent and the connection closes.
+Frames are separated by a blank line. `id` is an opaque cursor (a zero-padded event number). The stream ends after the `done` frame and the connection closes.
 
-Session title generation is now queued after the interactive turn completes. The live SSE stream is not kept open for title generation, so clients should treat session titles as eventually consistent and refresh session detail later if they need the generated title.
+A client can send the last `id` it saw as `Last-Event-ID` (or `?since=`) and the server sends only frames after it. Every `POST` still starts a new turn, so this does not reattach to a turn that is already running.
+
+Session title generation is queued after the interactive turn completes. The live SSE stream is not kept open for title generation, so clients should treat session titles as eventually consistent and refresh session detail later if they need the generated title.
 
 **SSE Event Types**
 
 | Event | Description | Data Shape |
 |-------|-------------|------------|
-| `agent_start` | Agent turn has begun | `{}` |
-| `iteration` | Agent loop iteration | `{"number": 1}` |
-| `reasoning` | Model thinking/reasoning token | `{"content": "token"}` |
-| `text_delta` | Streaming text token from LLM | `{"content": "token"}` |
-| `tool_call` | Agent is calling a tool | `{"id": "call_abc", "tool": "list_dir", "arguments": {"path": "."}}` |
-| `batch_start` | A parallel tool batch is starting | `{"count": 2}` or other batch metadata |
-| `batch_end` | A parallel tool batch finished | `{"count": 2}` or other batch metadata |
-| `tool_result` | Tool execution completed | `{"content": "...", "success": true}` |
-| `child_start` | Child agent spawned | `{"role": "coder", "depth": 0}` |
-| `child_end` | Child agent finished | `{"depth": 0}` |
-| `review_start` | Automated review round started | `{"round": 1, "max_rounds": 2, "depth": 0}` |
-| `review_end` | Automated review round finished | `{"round": 1, "verdict": "approved", "approved": true, "depth": 0}` |
-| `done` | Agent turn content complete | `{"content": "Here are the files..."}` |
-| `warning` | Non-fatal warning | `{"message": "Warning description"}` |
-| `budget_warning` | Turn is nearing context budget exhaustion | `{"usage_percent": 92.5, "threshold_percent": 90.0}` |
-| `summary` | Auto-summarization completed | `{"messages_summarized": 18, "tokens_saved": 5400, "auto": true}` |
-| `memory_extraction` | Memory extraction completed | `{"memories_saved": 3, "source": "turn", "auto": true}` |
-| `notification` | Pending workflow notification surfaced to the model | `{"kind": "task.completed", "title": "Build finished"}` |
-| `question` | Agent asked the user a structured question (see [Questions](#questions)); the turn suspends until it is answered | The projected question frame carrying the required correlation id: `{"question_id": "q_ab12cd", "prompt": "...", "options": [{"value": "staging"}], "suggested": "staging"}`. Answer it via `POST /sessions/{id}/turns/{turnId}/answer`. |
-| `loop_start` | Loop execution started | `{"loop_id": "loop-123"}` |
-| `loop_iteration_start` | Loop iteration started | `{"loop_id": "loop-123", "iteration": 2}` |
-| `loop_stage_start` | Loop stage started | `{"loop_id": "loop-123", "iteration": 2, "role": "coder"}` |
-| `loop_stage_end` | Loop stage finished | `{"loop_id": "loop-123", "iteration": 2, "role": "coder"}` |
-| `loop_iteration_end` | Loop iteration finished | `{"loop_id": "loop-123", "iteration": 2}` |
-| `loop_complete` | Loop execution completed | `{"loop_id": "loop-123", "status": "completed"}` |
-| `error` | An error occurred | `{"message": "Error description"}` |
-| `complete` | Final event with full turn result | See below |
+| `token` | Streaming text token from the model | `{"text": "token"}` |
+| `tool_call` | Agent is calling a tool | `{"name": "list_dir", "tool_call_id": "call_abc", "arguments": {"path": "."}}`. `tool_call_id` and `arguments` are omitted when absent; `arguments` is always an object |
+| `tool_result` | Tool execution completed | `{"tool_call_id": "call_abc", "result": "..."}`. `result` is the tool output, cut to 2,000 characters. Results with no `tool_call_id` are not sent |
+| `question` | Agent asked the user a structured question (see [Questions](#questions)); the turn suspends until it is answered | `{"question_id": "q_ab12cd", "prompt": "...", "options": [{"value": "staging"}], "suggested": "staging"}`. Only `question_id` is always present. Answer it via `POST /sessions/{id}/turns/{turnId}/answer`. |
+| `done` | Terminal frame. The turn record | See below |
+| `error` | Terminal frame, sent only when the server fails to read the turn's events | `{"error": "The agent turn stream failed", "code": "internal_error"}` (may carry `details`) |
 
-**`complete` Event Data**
+Nothing else reaches this stream. Reasoning, iterations, batches, child agents, reviews, warnings, budget warnings, summaries, memory extraction, notifications, loop events, group lifecycle events, agent errors, and cancellations are stored as turn events only. Read them from [`GET /api/v1/sessions/{id}/turns/{turnId}/events`](#get-apiv1sessionsidturnsturnidevents) after the turn, or use `?stream=false` for the full result.
 
-The `complete` event carries the full turn result:
+**`done` Event Data**
+
+The `done` frame carries the turn record:
+
+```json
+{
+  "id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+  "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+  "actor_persona_id": null,
+  "turn_number": 1,
+  "user_prompt": "What files are in the src directory?",
+  "response_text": "Here are the directories inside `src/`: ...",
+  "prompt_tokens": 1250,
+  "completion_tokens": 340,
+  "total_tokens": 1590,
+  "iterations": 2,
+  "duration_ms": 4521,
+  "tools_used": ["list_dir"],
+  "status": "completed",
+  "created_at": "2026-02-16T14:30:05Z",
+  "completed_at": "2026-02-16T14:30:10Z",
+  "model": "openai/gpt-5"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id`, `session_id` | string | Turn and session IDs |
+| `actor_persona_id` | string or `null` | Persona that ran the turn |
+| `turn_number` | int | Position in the session |
+| `user_prompt` | string | The prompt |
+| `response_text` | string or `null` | Final response. On a failed turn this holds the error text |
+| `prompt_tokens`, `completion_tokens`, `total_tokens` | int | Token usage |
+| `iterations` | int | Model loop iterations |
+| `duration_ms` | int | End-to-end execution time |
+| `tools_used` | string[] or `null` | Unique tool names; `null` when none |
+| `status` | string | `running`, `completed`, `failed`, or `cancelled`. A finished turn currently reads `completed` even when it ended in an error or a Stop; check `response_text` or the stored events |
+| `created_at`, `completed_at` | string | UTC timestamps; `completed_at` may be `null` |
+| `model` | string | Omitted when unknown |
+
+**Example SSE Stream**
+
+```
+id: 00000000000000000003
+event: tool_call
+data: {"name":"list_dir","tool_call_id":"call_abc","arguments":{"path":"src"}}
+
+id: 00000000000000000004
+event: tool_result
+data: {"tool_call_id":"call_abc","result":"Agent/\nApi/\nCommand/\nConfig/\n"}
+
+id: 00000000000000000006
+event: token
+data: {"text":"Here"}
+
+id: 00000000000000000007
+event: token
+data: {"text":" are the directories inside `src/`: ..."}
+
+id: 00000000000000000010
+event: done
+data: {"id":"t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6","session_id":"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6","actor_persona_id":null,"turn_number":1,"user_prompt":"What files are in the src directory?","response_text":"Here are the directories inside `src/`: ...","prompt_tokens":1250,"completion_tokens":340,"total_tokens":1590,"iterations":2,"duration_ms":4521,"tools_used":["list_dir"],"status":"completed","created_at":"2026-02-16T14:30:05Z","completed_at":"2026-02-16T14:30:10Z","model":"openai/gpt-5"}
+
+```
+
+Cursor gaps are normal: stored events that are not sent (such as `iteration`) still use event numbers.
+
+**Response `200` (Blocking JSON — `?stream=false`)**
+
+When streaming is disabled, the server blocks until the agent completes and returns the full turn result. This is the same object the turn stores as its internal `complete` event:
 
 ```json
 {
@@ -1022,6 +1123,8 @@ The `complete` event carries the full turn result:
       "operation": "update"
     }
   ],
+  "actor_responses": null,
+  "error": null,
   "review_feedback": null,
   "review_approved": null,
   "background_tasks": {
@@ -1037,15 +1140,13 @@ The `complete` event carries the full turn result:
     ],
     "tools": [],
     "total_count": 1
-  },
-  "error": null
+  }
 }
 ```
 
-Relevant fields for REPL-style footer rendering:
-
 | Field | Type | Description |
 |-------|------|-------------|
+| `content` | string | Final response text |
 | `iterations` | int | Total model loop iterations used by the turn |
 | `duration_ms` | int | End-to-end execution time in milliseconds |
 | `prompt_tokens` | int | Estimated input token usage |
@@ -1055,110 +1156,30 @@ Relevant fields for REPL-style footer rendering:
 | `child_agent_count` | int | Number of child agents spawned |
 | `restart_requested` | bool | Whether the turn requested a Coqui restart |
 | `iteration_limit_reached` | bool | Whether the turn stopped because the iteration cap was reached |
-| `budget_exhausted` | bool | Whether the turn stopped because the context budget was exhausted, or because the model's responses passed 32 MiB in one turn (php-agents' default run cap; `content` is then `Response size limit reached.` and an `error` event carries the same text) |
+| `budget_exhausted` | bool | Whether the turn stopped because the context budget was exhausted, or because the model's responses passed 32 MiB in one turn (php-agents' default run cap; `content` is then `Response size limit reached.`) |
 | `context_usage` | object or `null` | Structured context-window usage data for frontend progress-bar rendering |
 | `file_edits` | object[] or `null` | Files edited during the turn with operation type |
+| `actor_responses` | object[] or `null` | Per-member replies for group turns |
 | `review_feedback` | string or `null` | Post-turn automated review feedback when available |
 | `review_approved` | bool or `null` | Review verdict when post-turn review ran |
-| `background_tasks` | object or `null` | Active background agent/tool summary. `started_at` and `created_at` are included so clients can compute elapsed durations. |
+| `background_tasks` | object or `null` | Active background agent/tool summary. Tool entries carry `tool_name` instead of `role`. `started_at` and `created_at` are included so clients can compute elapsed durations. |
 | `error` | string or `null` | Error summary when the turn fails |
 
-**Example SSE Stream**
+When the turn fails, the body keeps `content` and `error` and zeroes the counters. A stopped turn reads `error: "Cancelled"`. If no result was recorded, the body is `{"error": "Internal error", "code": "internal_error"}`, still with status `200`.
+
+**Provider errors**
+
+When the model provider rejects a request, the turn's `error` reads `Provider error: ` plus the provider status, followed by the provider's own message when it sent one:
 
 ```
-event: agent_start
-data: {}
+Provider error: Provider returned HTTP 401
 
-event: iteration
-data: {"number":1}
-
-event: tool_call
-data: {"id":"call_abc","tool":"list_dir","arguments":{"path":"src"}}
-
-event: tool_result
-data: {"content":"Agent/\nApi/\nCommand/\nConfig/\n","success":true}
-
-event: iteration
-data: {"number":2}
-
-event: text_delta
-data: {"content":"Here"}
-
-event: text_delta
-data: {"content":" are"}
-
-event: text_delta
-data: {"content":" the files..."}
-
-event: done
-data: {"content":"Here are the files..."}
-
-event: done
-data: {"content":"Here are the directories inside `src/`:\n\n- Agent/\n- Api/\n- Command/\n- Config/"}
-
-event: complete
-data: {"content":"Here are the directories inside `src/`:\n\n- Agent/\n- Api/\n- Command/\n- Config/","iterations":2,"prompt_tokens":1250,"completion_tokens":340,"total_tokens":1590,"duration_ms":4521,"tools_used":["list_dir"],"child_agent_count":0,"restart_requested":false,"iteration_limit_reached":false,"budget_exhausted":false,"context_usage":{"max_tokens":128000,"reserved_tokens":8192,"used_tokens":24500,"usage_percent":20.4,"available_tokens":95308,"effective_budget":119808,"breakdown":{"system":5000,"memory":1200,"user":800,"assistant":7000,"tool":9000,"summary":1500}},"file_edits":[{"file_path":"/workspace/src/Example.php","operation":"update"}],"review_feedback":null,"review_approved":null,"background_tasks":{"agents":[{"id":"task_123","status":"running","title":"Refactor auth","role":"coder","started_at":"2026-04-21T12:00:00+00:00","created_at":"2026-04-21T11:59:30+00:00"}],"tools":[],"total_count":1},"error":null}
-
+API response: Invalid API key
 ```
 
-**Response `200` (Blocking JSON — `?stream=false`)**
+The provider message is redacted and length-bounded. For a 5xx the body is not read, so only the status line appears. A `429`, a 5xx, or a network failure first fails over to the configured fallback models; the error reaches the client only when no fallback succeeds.
 
-When streaming is disabled, the server blocks until the agent completes and returns the full result:
-
-```json
-{
-  "content": "Here are the files in the src directory...",
-  "iterations": 2,
-  "prompt_tokens": 1250,
-  "completion_tokens": 340,
-  "total_tokens": 1590,
-  "duration_ms": 4521,
-  "tools_used": ["list_dir"],
-  "child_agent_count": 0,
-  "restart_requested": false,
-  "iteration_limit_reached": false,
-  "budget_exhausted": false,
-  "context_usage": {
-    "max_tokens": 128000,
-    "reserved_tokens": 8192,
-    "used_tokens": 24500,
-    "usage_percent": 20.4,
-    "available_tokens": 95308,
-    "effective_budget": 119808,
-    "breakdown": {
-      "system": 5000,
-      "memory": 1200,
-      "user": 800,
-      "assistant": 7000,
-      "tool": 9000,
-      "summary": 1500
-    }
-  },
-  "file_edits": [
-    {
-      "file_path": "/workspace/src/Example.php",
-      "operation": "update"
-    }
-  ],
-  "review_feedback": null,
-  "review_approved": null,
-  "background_tasks": {
-    "agents": [
-      {
-        "id": "task_123",
-        "status": "running",
-        "title": "Refactor auth",
-        "role": "coder",
-        "started_at": "2026-04-21T12:00:00+00:00",
-        "created_at": "2026-04-21T11:59:30+00:00"
-      }
-    ],
-    "tools": [],
-    "total_count": 1
-  },
-  "error": null
-}
-```
+Clients see it in the blocking body's `error`, in the stored `complete` and `error` turn events, and in the turn record's `response_text` (including the SSE `done` frame).
 
 **Group session turn routing**
 
@@ -1169,7 +1190,7 @@ When the target session is group-enabled, message execution stays orchestrator-m
 - `@everyone` and `@group` expand to all eligible members.
 - Historical message records and turn payloads expose `actor_name` and `actor_role` so clients can label who produced each assistant or tool message.
 
-During SSE playback for API-origin turns, the replayable event stream and stored turn events include group lifecycle events such as `group_round_start`, `group_actor_start`, `group_actor_end`, and `group_round_end`, plus actor metadata on per-agent events, so clients can reconstruct the same responder-selection story shown in the REPL.
+Group lifecycle events such as `group_round_start`, `group_actor_start`, `group_actor_end`, and `group_round_end`, plus actor metadata on per-agent events, are stored as turn events (not sent on the live stream). Read them from the turn events endpoint to reconstruct the same responder-selection story shown in the REPL.
 
 **Prompt Size Limit**
 
@@ -1180,11 +1201,13 @@ The `prompt` field is limited to **1 MiB** (1,048,576 bytes). Prompts exceeding 
 | Status | Code | Condition |
 |--------|------|-----------|
 | `400` | `missing_field` | Missing or empty `prompt` field |
+| `400` | `validation_error` | An `attachments` entry without a string `content_ref` |
 | `413` | `payload_too_large` | Prompt exceeds 1 MiB size limit |
 | `404` | `session_not_found` | Session does not exist |
-| `404` | `not_found` | Referenced file ID not found in this session |
+| `404` | `content_not_found` | An attachment `content_ref` does not exist |
 | `409` | `agent_busy` | Session already has an active agent run |
-| `409` | `session_closed` | Session is closed or archived and cannot be mutated |
+| `409` | `session_closed` | Session is closed and cannot be mutated |
+| `500` | `internal_error` | The turn process could not be started |
 
 #### `DELETE /api/v1/sessions/{id}/messages/{messageId}`
 
@@ -1195,7 +1218,7 @@ Delete a specific message from a session.
 ```json
 {
   "deleted": true,
-  "message_id": "m1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6"
+  "message_id": "m1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6"
 }
 ```
 
@@ -1205,6 +1228,7 @@ Delete a specific message from a session.
 |--------|------|-----------|
 | `404` | `session_not_found` | Session does not exist |
 | `404` | `not_found` | Message not found |
+| `409` | `session_closed` | Session is closed |
 
 ### Files
 
@@ -1270,9 +1294,9 @@ curl -X POST http://127.0.0.1:3300/api/v1/sessions/{id}/files \
 | `404` | `session_not_found` | Session does not exist |
 | `413` | `payload_too_large` | Blob exceeds the 50 MiB maximum |
 
-#### `GET /api/v1/sessions/{id}/files/{ref}`
+#### `GET /api/v1/sessions/{id}/files/{fileId}`
 
-Download a content blob by its `content_ref`. Returns the stored bytes with appropriate headers.
+Download a content blob by its `content_ref` (the `{fileId}` path segment). Returns the stored bytes with appropriate headers.
 
 **Response `200`**
 
@@ -1307,7 +1331,7 @@ Reads turn history for one surfaced session. Hidden background sessions are trea
 
 List turns for a session, ordered by turn number.
 
-Historical turn responses expose the same post-turn summary fields returned by the live `complete` event when that data is available. This lets clients reuse the same footer/progress rendering for both live and historical views.
+Each turn is the stored row merged with the turn result recorded when it finished, so historical turns carry the same summary fields as the `?stream=false` body (`content`, `context_usage`, `file_edits`, `error`, and so on). Those fields default to `false`/`null` when no result was recorded. Group turns also carry `actor_responses`. The SSE `done` frame is a narrower projection of the same turn.
 
 **Query Parameters**
 
@@ -1322,12 +1346,12 @@ Historical turn responses expose the same post-turn summary fields returned by t
   "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
   "turns": [
     {
-      "id": "t1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+      "id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
       "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "actor_persona_id": null,
       "turn_number": 1,
       "user_prompt": "List the files in the current directory",
       "response_text": "Here are the files...",
-      "content": "Here are the files...",
       "model": "openai/gpt-5",
       "prompt_tokens": 1250,
       "completion_tokens": 340,
@@ -1335,8 +1359,12 @@ Historical turn responses expose the same post-turn summary fields returned by t
       "iterations": 2,
       "duration_ms": 4521,
       "tools_used": ["list_dir"],
+      "status": "completed",
       "child_agent_count": 0,
-      "turn_process_id": "tp1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+      "turn_process_id": "tp1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+      "created_at": "2026-02-16T14:30:05+00:00",
+      "completed_at": "2026-02-16T14:30:10+00:00",
+      "content": "Here are the files...",
       "restart_requested": false,
       "iteration_limit_reached": false,
       "budget_exhausted": false,
@@ -1362,12 +1390,11 @@ Historical turn responses expose the same post-turn summary fields returned by t
           "operation": "update"
         }
       ],
+      "error": null,
       "review_feedback": null,
       "review_approved": null,
       "background_tasks": null,
-      "error": null,
-      "created_at": "2026-02-16T14:30:05+00:00",
-      "completed_at": "2026-02-16T14:30:10+00:00"
+      "actor_responses": null
     }
   ],
   "count": 1
@@ -1376,57 +1403,24 @@ Historical turn responses expose the same post-turn summary fields returned by t
 
 #### `GET /api/v1/sessions/{id}/turns/{turnId}`
 
-Get a single turn with its associated messages. For API-origin turns, the detail response also includes an `events` array with the stored SSE event log so clients can replay or inspect the intermediate progress state after completion.
+Get a single turn with its associated messages and its stored event log. The turn fields match the list entries above. `messages` holds the turn's message records; `events` holds the stored turn events (see the events endpoint below) and is `[]` when the turn has no turn process.
 
-For group-enabled turns, the response also includes `actor_responses` in the top-level turn payload and `actor_name` / `actor_role` on nested messages. `actor_responses` preserves the grouped per-member reply order that was used to compose the final `content` field.
+For group-enabled turns, `actor_responses` preserves the grouped per-member reply order that was used to compose the final `content` field, and nested messages carry `actor_name` / `actor_role`.
+
+A turn from another session returns `404 turn_not_found`.
 
 **Response `200`**
 
 ```json
 {
-  "id": "t1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+  "id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
   "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
   "turn_number": 1,
-  "user_prompt": "List the files in the current directory",
-  "response_text": "Here are the files...",
-  "content": "Here are the files...",
-  "model": "openai/gpt-5",
-  "prompt_tokens": 1250,
-  "completion_tokens": 340,
-  "total_tokens": 1590,
-  "iterations": 2,
-  "duration_ms": 4521,
-  "tools_used": ["list_dir"],
-  "child_agent_count": 0,
-  "turn_process_id": "tp1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
-  "restart_requested": false,
-  "iteration_limit_reached": false,
-  "budget_exhausted": false,
-  "context_usage": {
-    "max_tokens": 128000,
-    "reserved_tokens": 8192,
-    "used_tokens": 24500,
-    "usage_percent": 20.4,
-    "available_tokens": 95308,
-    "effective_budget": 119808,
-    "breakdown": {
-      "system": 5000,
-      "memory": 1200,
-      "user": 800,
-      "assistant": 7000,
-      "tool": 9000,
-      "summary": 1500
-    }
-  },
-  "file_edits": [
-    {
-      "file_path": "/workspace/src/Example.php",
-      "operation": "update"
-    }
-  ],
-  "review_feedback": null,
-  "review_approved": null,
-  "background_tasks": null,
+  "user_prompt": "Good morning, team",
+  "response_text": "Good morning. I can take the first pass. ...",
+  "content": "Good morning. I can take the first pass. ...",
+  "status": "completed",
+  "turn_process_id": "tp1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
   "actor_responses": [
     {
       "actor_name": "alex-hormozi",
@@ -1446,9 +1440,9 @@ For group-enabled turns, the response also includes `actor_responses` in the top
   "completed_at": "2026-02-16T14:30:10+00:00",
   "messages": [
     {
-      "id": "m1...",
+      "id": "m1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
       "role": "user",
-      "content": "List the files in the current directory",
+      "content": "Good morning, team",
       "tool_calls": null,
       "tool_call_id": null,
       "actor_name": null,
@@ -1483,24 +1477,50 @@ For group-enabled turns, the response also includes `actor_responses` in the top
 }
 ```
 
+(Trimmed; the remaining turn fields are as in the list example.)
+
 #### `GET /api/v1/sessions/{id}/turns/{turnId}/events`
 
-Get the replayable stored SSE event history for a turn without fetching the nested message payload. This is useful when the client wants to reconstruct live progress UI from historical runs but already has the turn summary and does not need message records.
+Get the stored event log for a turn without the nested message payload. This is useful when the client wants to reconstruct progress UI from historical runs.
 
-For group-enabled turns, this endpoint exposes the same lifecycle events used during live playback. The most important event types are:
+These are Coqui's internal event names, not the live SSE frames. The live stream sends `token` for `text_delta` and `done` for `complete`, and drops the rest. Up to 500 events are returned, oldest first. `id` is the same event number the live stream encodes as its cursor.
+
+| Event | Data | Meaning |
+|-------|------|---------|
+| `agent_start` | `{}` | Agent run began |
+| `iteration` | `{"number": 1}` | Model loop iteration |
+| `reasoning` | `{"content": "..."}` | Model reasoning token |
+| `text_delta` | `{"content": "..."}` | Response text token |
+| `tool_call` | `{"id": "call_abc", "tool": "list_dir", "arguments": {...}}` | Tool call |
+| `tool_result` | `{"tool_call_id": "call_abc", "content": "...", "success": true}` | Tool result (`content` cut to 2,000 characters) |
+| `batch_start`, `batch_end` | batch metadata | Parallel tool batch |
+| `child_start`, `child_end` | `{"role": "coder", "depth": 0}`, `{"depth": 0}` | Child agent |
+| `review_start`, `review_end` | `{"round": 1, "max_rounds": 2, "depth": 0}`, verdict fields | Automated review round |
+| `done` | `{"content": "..."}` | Agent produced its answer (mid-run; not the terminal record) |
+| `warning` | `{"message": "..."}` | Non-fatal warning |
+| `budget_warning` | `{"usage_percent": 92.5, "threshold_percent": 90.0}` | Context budget nearly used |
+| `summary`, `memory_extraction`, `notification` | event metadata | Auto-summarization, memory extraction, workflow notification |
+| `question` | `{"id", "prompt", "format", "options", "allow_other", "suggested", "header"}` | Structured question (the live `question` frame is a projection of this) |
+| `loop_start` … `loop_complete` | loop metadata | Loop lifecycle |
+| `group_round_start`, `group_actor_start`, `group_actor_end`, `group_round_end` | round and actor metadata | Group coordination |
+| `error` | `{"message": "..."}` | Agent or process error, including provider errors |
+| `cancelled` | `{"message": "Task cancelled"}` | A Stop ended the run. Recorded instead of an `error` |
+| `complete` | the turn result | Terminal result; the same object as the `?stream=false` body |
+| `title` | `{"title": "..."}` | Generated session title, appended after the turn |
+
+Events from a group member also carry `actor_name` and `actor_role`. For group turns the most useful events are:
 
 - `group_round_start` — selected responders for one coordination round, including `selection_source` and `selection_rationale`
 - `group_actor_start` — the member currently beginning a response segment
 - `group_actor_end` — the completed member segment plus its next-responder handoff metadata
 - `group_round_end` — the aggregate next responder list chosen for the following round
-- standard per-agent events such as `iteration`, `reasoning`, `tool_call`, `tool_result`, and `done`, each with `actor_name` and `actor_role` when the event came from a group member
 
 **Response `200`**
 
 ```json
 {
   "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
-  "turn_id": "t1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+  "turn_id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
   "events": [
     {
       "id": 1,
