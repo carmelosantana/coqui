@@ -222,7 +222,7 @@ Cancellation is cooperative. The agent finishes its current iteration before sto
 | `title` | string | No | | Human-readable task title |
 | `role` | string | No | `orchestrator` | Model role for the task agent |
 | `parent_session_id` | string | No | | Session that spawned this task |
-| `max_iterations` | integer | No | `25` | Maximum agent iterations (1-100) |
+| `max_iterations` | integer | No | `25` | Maximum agent iterations (1-512) |
 
 ### Task Status Response
 

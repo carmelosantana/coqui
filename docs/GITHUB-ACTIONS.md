@@ -5,18 +5,21 @@ description: CI workflow overview, PHP version matrix, local testing instruction
 
 # GitHub Actions CI
 
-Coqui uses GitHub Actions for continuous integration. The workflow runs on every pull request targeting `main` and on direct pushes to `main`, ensuring tests and static analysis pass before code is merged. Coverage is reported on a dedicated lane, but it is not enforced as a merge gate yet.
+Coqui uses GitHub Actions for continuous integration. The workflow runs on every pull request targeting `main` and on direct pushes to `main`, running tests, static analysis and shell checks before code is merged. Coverage is reported on a dedicated lane, but it is not enforced as a merge gate yet.
 
 For local test and coverage setup, see [TESTING.md](TESTING.md).
 
 ## Workflow Overview
 
-The CI workflow (`.github/workflows/ci.yml`) runs four main jobs:
+The CI workflow (`.github/workflows/ci.yml`) runs five jobs:
 
 - **Tests** — `composer test` across the full matrix
 - **Coverage** — `composer test:coverage -- --clover build/coverage/clover.xml` on one stable lane, uploading Clover XML
 - **PHPStan** — `composer analyse` at level 8 with bleeding edge rules
+- **ShellCheck** — lints the repository's shell scripts
 - **Bash Tests** — shell regressions for launcher behavior and the dev mock installer
+
+Two more workflows run outside pull requests: `docker.yml` (Docker Smoke Build and Build & Push, on pushes to `main`) and `release.yml` (tests, release build and GitHub Release, on `v*` tags).
 
 ### PHP Version Matrix
 
@@ -27,7 +30,7 @@ The matrix jobs use `fail-fast: false` so all matrix combinations report indepen
 
 ### Extensions
 
-The workflow installs: `pdo_sqlite`, `mbstring`, `curl`, `xml`, `zip`, `pcntl`. The coverage job additionally enables PCOV so Pest can generate code-coverage reports without slowing every matrix lane.
+The workflow installs: `pdo_sqlite`, `mbstring`, `curl`, `xml`, `zip`, `gd`, `pcntl`. The coverage job additionally enables PCOV so Pest can generate code-coverage reports without slowing every matrix lane.
 
 ### Caching
 
@@ -69,7 +72,7 @@ Before pushing, you can run the same checks the CI pipeline executes. This catch
 
 Both macOS and Linux need:
 
-- **PHP 8.4+** with extensions: `pdo_sqlite`, `mbstring`, `curl`, `xml`, `zip`, `pcntl`
+- **PHP 8.4+** with extensions: `pdo_sqlite`, `mbstring`, `curl`, `xml`, `zip`, `gd`, `pcntl`
 - **Composer 2.x**
 
 ### macOS
@@ -213,7 +216,7 @@ The full workflow lives at `.github/workflows/ci.yml`. Key design decisions:
 
 Linux and macOS are the primary supported platforms. WSL2 is the supported environment for Windows users.
 
-The CI matrix runs `windows-latest` for basic cross-platform coverage, but `ShellToolkit` and `FileSystemToolkit` are designed for Unix environments — tests that rely on Unix commands (`ls`, `rm`, `grep`, etc.) or Unix path/permission semantics are skipped on Windows. Windows CI failures in those areas do not indicate product bugs.
+CI runs on `ubuntu-latest` only; there is no Windows lane. `ShellToolkit` and `FileSystemToolkit` are designed for Unix environments, and tests that rely on Unix commands or path and permission semantics are skipped on Windows.
 
 If you are contributing primarily from Windows, use WSL2 (Windows Subsystem for Linux) to run the full test suite and validate shell-related functionality.
 
@@ -222,7 +225,7 @@ If you are contributing primarily from Windows, use WSL2 (Windows Subsystem for 
 ### Tests pass locally but fail in CI
 
 - Check the PHP version. CI runs 8.4 and 8.5 — you may be running a different patch version locally.
-- Run `php -m` to verify extensions match: `pdo_sqlite`, `mbstring`, `curl`, `xml`, `zip`, `pcntl`.
+- Run `php -m` to verify extensions match: `pdo_sqlite`, `mbstring`, `curl`, `xml`, `zip`, `gd`, `pcntl`.
 - Ensure `composer.lock` is committed and up to date. Run `composer install` (not `update`) to match the lockfile.
 
 ### PHPStan fails in CI but not locally

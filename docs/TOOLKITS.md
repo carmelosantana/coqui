@@ -599,15 +599,13 @@ This registry is rebuilt on every boot from the actual installed packages.
 ### Triggering Discovery
 
 - **Boot:** `discoverAll()` runs automatically
-- **After `composer require`:** `discover($packageName)` runs for the new package
-- **After `composer remove`:** `unregister($packageName)` removes the entry
-- **Restart:** use `restart_coqui` to trigger a full re-boot with fresh discovery
+- **After installing or removing a toolkit:** restart Coqui (`restart_coqui`, or the mod manager's prompt to restart) so the next boot rediscovers packages
 
 ## MCP Toolkits
 
 MCP (Model Context Protocol) support illustrates the split between what Coqui core ships and what an optional toolkit adds on top.
 
-**Core ships the MCP engine by default** — no toolkit required. `src/Mcp/*` (namespace `CoquiBot\Coqui\Mcp\*`) provides the client, stdio transport, JSON-RPC handling, `.workspace/mcp.json` config management, and the shared `McpManagementService` used across every surface. Per-server MCP tools are exposed to the agent as ordinary candidate toolkits (`McpServerToolkit`), so they participate in Coqui's normal budget-gated loading model — **deferred by default**, just like any other toolkit. The full HTTP API under `/api/v1/mcp` (add, remove, update, connect, test, status, tools, search) is also core and works standalone. Internal toolkits and functions can depend on the MCP runtime directly via `CoquiBot\Coqui\Mcp\McpRuntime`.
+**Core ships the MCP engine by default** — no toolkit required. `src/Mcp/*` (namespace `CoquiBot\Coqui\Mcp\*`) provides the client, stdio transport, JSON-RPC handling, `.workspace/mcp.json` config management, and the shared `McpManagementService` used across every surface. Per-server MCP tools are exposed to the agent as ordinary candidate toolkits (`McpServerToolkit`), so they participate in Coqui's normal budget-gated loading model — **deferred by default**, just like any other toolkit. The full HTTP API under `/api/v1/mcp` (add, remove, update, enable/disable, connect, refresh, test, tools, search, env, auth) is also core and works standalone. Internal toolkits and functions can depend on the MCP runtime directly via `CoquiBot\Coqui\Mcp\McpRuntime`.
 
 **The `coquibot/coqui-toolkit-mcp-client` package is optional** and adds only the interactive management surface on top of core's engine:
 
@@ -619,7 +617,7 @@ Without the toolkit installed, MCP servers can still be fully managed through th
 
 ## Testing
 
-Use [Pest 3.x](https://pestphp.com/) for testing toolkits.
+Use [Pest](https://pestphp.com/) (Coqui itself is on Pest 5) for testing toolkits.
 
 ### Basic Test Structure
 

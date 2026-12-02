@@ -538,8 +538,10 @@ Additional actions: `update`, `disable`, `enable`, `remove` — see tool descrip
 During startup, `BootManager` initializes skill discovery as part of the boot process:
 
 ```
-loadConfig → blacklist → roleResolver → initializeWorkspace
-    → discoverSkills → discoverToolkits
+loadConfig → blacklist → initializeWorkspace → initializeMounts → discoverRoles
+    → roleResolver → initializeCredentials → initializeMemory → initializeArtifacts
+    → discoverLoops → discoverToolkits → seedPackageContent → discoverSkills
+    → initializeMods
 ```
 
 The `discoverSkills` step:
@@ -817,7 +819,7 @@ scripts/validate.sh <data-file> assets/schema.json
 |---|---|
 | `src/Config/SkillParser.php` | Stateless parser — frontmatter extraction, YAML parsing, validation |
 | `src/Config/SkillDiscovery.php` | Boot-time scanning, caching, prompt summary generation |
-| `src/Toolkit/SkillToolkit.php` | Three tools: skill_list, skill_read, skill_create |
+| `src/Toolkit/SkillToolkit.php` | Four tools: skill_list, skill_read, skill_create, skill_update |
 | `src/Contract/SkillProperties.php` | Value object for parsed frontmatter fields |
 | `src/Exception/SkillParseException.php` | Parse failures (missing file, malformed frontmatter) |
 | `src/Exception/SkillNotFoundException.php` | Name resolution failures |

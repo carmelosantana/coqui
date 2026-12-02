@@ -105,13 +105,13 @@ happen to hold an id — nothing at the database level keeps them honest.
 | `artifacts` | `session_id` | `sessions.id` | CASCADE |
 | `loop_iterations` | `loop_id` | `loops.id` | CASCADE |
 | `loop_stages` | `iteration_id` | `loop_iterations.id` | CASCADE |
+| `loops` | `session_id` | `sessions.id` | SET NULL |
 
 **Logical links — no constraint, no cascade:**
 
 | From | Column | Points at | Consequence |
 | --- | --- | --- | --- |
 | `artifacts` | `project_id` | `projects.id` | Deleting a project leaves its artifacts in place |
-| `loops` | `session_id` | `sessions.id` | Nullable; not cleaned up with the session |
 | `loops` | `project_id` | `projects.id` | Nullable; not cleaned up with the project |
 | `sessions` | `active_project_id` | `projects.id` | Cleared explicitly on project delete — the guarantee is application-level, not a cascade |
 
@@ -206,7 +206,7 @@ gives it a longer life.
 | --- | --- | --- |
 | Session-only artifacts | Session deletion | Files removed, index rows cascade with the session |
 | Project-linked artifacts | Never automatic | They **block** session deletion — `DELETE /sessions/{id}` returns `409 CONFLICT` rather than removing them |
-| Loops | Manual or loop completion | Loop records persist (no FK on `loops.session_id`); iterations and stages cascade with the loop |
+| Loops | Manual or loop completion | Loop records persist; deleting the session sets `loops.session_id` to NULL. Iterations and stages cascade with the loop |
 | Projects | Manual | Deleting a project leaves its artifacts and loops in place — neither link is a constraint |
 
 See [ARTIFACTS.md](ARTIFACTS.md#retention-ownership-based) for the retention rules
