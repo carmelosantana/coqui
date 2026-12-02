@@ -19,7 +19,7 @@ The CI workflow (`.github/workflows/ci.yml`) runs five jobs:
 - **ShellCheck** — lints the repository's shell scripts
 - **Bash Tests** — shell regressions for launcher behavior and the dev mock installer
 
-Two more workflows run outside pull requests: `docker.yml` (Docker Smoke Build and Build & Push, on pushes to `main`) and `release.yml` (tests, release build and GitHub Release, on `v*` tags).
+Two more workflows: `docker.yml` runs the Docker Smoke Build on pull requests to `main` and Build & Push on pushes to `main` and `v*` tags; `release.yml` runs tests, the release build and the GitHub Release on `v*` tags.
 
 ### PHP Version Matrix
 

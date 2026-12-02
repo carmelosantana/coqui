@@ -112,7 +112,6 @@ happen to hold an id — nothing at the database level keeps them honest.
 | From | Column | Points at | Consequence |
 | --- | --- | --- | --- |
 | `artifacts` | `project_id` | `projects.id` | Deleting a project leaves its artifacts in place |
-| `loops` | `project_id` | `projects.id` | Nullable; not cleaned up with the project |
 | `sessions` | `active_project_id` | `projects.id` | Cleared explicitly on project delete — the guarantee is application-level, not a cascade |
 
 ## Common Workflow Patterns
