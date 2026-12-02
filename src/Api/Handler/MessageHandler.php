@@ -809,9 +809,7 @@ final readonly class MessageHandler
             return $session;
         }
 
-        $deleted = $this->storage->deleteMessages([$messageId]);
-
-        if ($deleted === 0) {
+        if (!$this->storage->deleteSessionMessage($id, $messageId)) {
             return Router::errorResponse(ApiErrorCode::NOT_FOUND, 'Message not found');
         }
 

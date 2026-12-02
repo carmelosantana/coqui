@@ -1713,6 +1713,19 @@ final class SessionStorage
     }
 
     /**
+     * Delete one message only if it belongs to the given session.
+     *
+     * @return bool True when a row was deleted
+     */
+    public function deleteSessionMessage(string $sessionId, string $messageId): bool
+    {
+        $stmt = $this->db->prepare('DELETE FROM messages WHERE id = :id AND session_id = :session_id');
+        $stmt->execute([':id' => $messageId, ':session_id' => $sessionId]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
      * Delete specific messages by ID. Used by doctor --repair.
      *
      * @param string[] $messageIds
