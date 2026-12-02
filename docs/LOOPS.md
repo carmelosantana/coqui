@@ -206,8 +206,8 @@ Stage agents receive toolkits based on their role's access level:
 | Access Level | Capabilities |
 | --- | --- |
 | `full` (e.g., coder) | Read/write files, full shell, web access, auto-discovered toolkits |
-| `readonly-shell` (e.g., explorer) | Read-only files, restricted shell (grep/find/cat/etc.) |
-| `readonly` (e.g., plan, reviewer) | Read-only files only |
+| `readonly-shell` (e.g., explorer, reviewer) | Read-only files, restricted shell (grep/find/cat/etc.) |
+| `readonly` (e.g., plan) | Read-only files only |
 | `minimal` | No file or shell access |
 
 Access level gates file, shell, web, and auto-discovered toolkits only. Independently of access level — including `minimal` — every stage agent also receives `CoquiDocsToolkit` (unconditional), `MemoryToolkit` (whenever a memory store is configured), `ArtifactToolkit` (storage + session + the `artifacts` persona feature), and the always-loaded `CoquiSkillsTool`. `SkillToolkit` is never constructed for stage agents; it is only wired for `spawn_agent` children.
@@ -224,8 +224,8 @@ Stage agents run through the same `OrchestratorAgent` class as top-level agents;
 ## Custom Loop Definitions
 
 Create JSON files in `workspace/loops/` — either by hand, or over the API with
-full CRUD (`GET`/`POST`/`PUT`/`DELETE /api/v1/loops/definitions[/{name}]`; see
-[API.md](API.md)). The definition name must match `^[a-z0-9][a-z0-9_-]*$` and
+full CRUD (`GET`/`PUT`/`DELETE /api/v1/loops/definitions[/{name}]`; `PUT` with
+`If-None-Match: *` creates, with `If-Match: <version>` updates; see [API.md](API.md)). The definition name must match `^[a-z0-9][a-z0-9_-]*$` and
 becomes the filename. Built-in definitions are editable and deletable like any
 other; a deleted built-in re-seeds from `config/loops/` on the next boot.
 
@@ -343,8 +343,7 @@ loop_control(action: "stop", id: "all")         # Cancels every active loop
 | `POST` | `/api/v1/loops` | Create/start a loop |
 | `GET` | `/api/v1/loops/definitions` | List definitions (each flagged `builtin`) |
 | `GET` | `/api/v1/loops/definitions/{name}` | Get one raw definition |
-| `POST` | `/api/v1/loops/definitions` | Create a definition (409 if it exists) |
-| `PUT` | `/api/v1/loops/definitions/{name}` | Upsert a definition |
+| `PUT` | `/api/v1/loops/definitions/{name}` | Create (`If-None-Match: *`) or update (`If-Match: <version>`) a definition |
 | `DELETE` | `/api/v1/loops/definitions/{name}` | Delete a definition |
 | `GET` | `/api/v1/loops/{id}` | Get loop details |
 | `GET` | `/api/v1/loops/{id}/history` | Get full loop iteration history |

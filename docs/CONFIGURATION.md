@@ -170,7 +170,7 @@ The simplest valid config only needs a primary model:
     "api": {
         "key": "your-api-key",
         "tasks": {
-            "maxConcurrent": 6
+            "maxConcurrent": 32
         }
     }
 }
@@ -561,7 +561,7 @@ Configure automatic conversation summarization behavior.
     "context": {
         "autoSummarizeMode": "token",
         "autoSummarizeThreshold": 64,
-        "autoSummarizeKeepRecent": 32,
+        "autoSummarizeKeepRecent": 20,
         "keepRecentTurns": 24
     }
 }
@@ -736,7 +736,7 @@ Settings for the launcher-managed HTTP API server (`coqui` or `coqui --api-only`
 | Key | Type | Default | Description |
 | --- | ---- | ------- | ----------- |
 | `api.key` | string | — | API authentication key (required for network-bound hosts) |
-| `api.tasks.maxConcurrent` | int | `6` | Maximum concurrent background tasks |
+| `api.tasks.maxConcurrent` | int | `32` | Maximum concurrent background tasks |
 
 ## Environment Variable Overrides
 

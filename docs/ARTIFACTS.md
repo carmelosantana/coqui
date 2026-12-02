@@ -9,7 +9,7 @@ Durable deliverables saved as plain files on disk, with a lightweight database i
 
 ## Overview
 
-Artifacts are the outputs an agent produces that are worth keeping — plans, documents, code, configs. Every artifact's content is a **file on disk** under `artifacts/<type>/<slug>-<shortid>.<ext>`; the database row is a pure index (`id, session_id, project_id, created_by, title, type, language, path, content_hash, version, metadata, timestamps`). The file is the source of truth, so content history comes from the user's own version control (e.g. `git`). There is no hybrid file/DB engine, and no draft→review→final stage machine: nothing reads or writes a stage. The `stage`, `persistent`, `storage_mode`, and `canonical_path` columns are still declared — SQLite cannot cheaply drop columns — but are dormant and never read by current code.
+Artifacts are the outputs an agent produces that are worth keeping — plans, documents, code, configs. Every artifact's content is a **file on disk** under `artifacts/<type>/<slug>-<shortid>.<ext>`; the database row is an index (`id, session_id, turn_id, project_id, created_by, title, type, language, path, content_hash, version, metadata, timestamps`). The file is the source of truth, so content history comes from the user's own version control (e.g. `git`). There is no hybrid file/DB engine, and no draft→review→final stage machine: nothing reads or writes a stage. The row's `content` column is always written empty, and `filepath` only mirrors `path`; both are left from the earlier hybrid engine.
 
 Referencing an artifact by its path instead of re-pasting its content reduces context-window pressure, which is the point of the subsystem.
 

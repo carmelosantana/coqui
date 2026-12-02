@@ -22,6 +22,7 @@ The current suite is mostly SQLite-backed and filesystem-backed unit testing. Mo
 - `tests/Unit/Storage/` — SQLite persistence and query behavior
 - `tests/Unit/Toolkit/` and `tests/Unit/Tool/` — tool and toolkit behavior
 - `tests/Integration/` — cross-component flows (API handlers, loops, artifact/memory promotion, persona switching); run by `composer test`
+- `tests/conformance/` — CAP wire conformance: golden vectors, producer checks and the vendored spec under `tests/conformance/spec/`; run by `composer test`, or alone with `composer conformance`
 - `tests/bash/` — launcher, mock-installer, and signal-handling tests
 
 Most integration tests are deterministic (in-memory SQLite). The one exception is `tests/Integration/OllamaDiscoverThenCallTest.php`, which is skipped unless you set `COQUI_OLLAMA_IT=1` with a running Ollama endpoint (optionally `COQUI_OLLAMA_MODEL`); that skip is expected in a normal `composer test` run.
@@ -364,4 +365,4 @@ If coverage works in CI but not locally:
 If tests fail only on shell-heavy suites:
 
 - Run them from macOS, Linux, or WSL2.
-- Windows CI intentionally does not treat all Unix shell behavior as a product bug.
+- On native Windows, Unix shell behaviour is not treated as a product bug; CI runs on Linux only.

@@ -85,7 +85,7 @@ Strict code evaluator that judges quality, catches hallucinations, and verifies 
 | Property | Value |
 | --- | --- |
 | Category | `review` |
-| Access Level | `readonly` |
+| Access Level | `readonly-shell` |
 | Max Iterations | `15` |
 | Toolkits | `+*, -MemoryToolkit, -php_execute` |
 
@@ -275,7 +275,7 @@ Agents are informed of their iteration budget in the system prompt. Each iterati
 - `5` — single-shot tasks (title generation, image analysis)
 - `15-20` — read-only analysis and review
 - `30-48` — complex multi-step implementation
-- `0` — unlimited (use with caution; background tasks are always capped at 100)
+- `0` — unlimited (use with caution; background tasks are always capped at 512)
 
 ## Role Update Tracking
 

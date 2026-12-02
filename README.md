@@ -154,7 +154,7 @@ If a previous session left stale Coqui processes behind, run:
 `cleanup` only targets stale or conflicting Coqui-owned processes for this checkout. It does not blindly kill unrelated PHP processes.
 
 ```txt
- Coqui v0.0.33
+ Coqui v0.0.35
 
  Session  a3f8b2c1
  Model    ollama/glm-4.7-flash:latest
@@ -366,8 +366,8 @@ Coqui is optimized for low-latency agent loops. Key design decisions:
 | Cold boot | ~78 ms | Autoload + BootManager + workspace init |
 | Memory at boot | ~4 MB | Before toolkit discovery |
 | Memory with toolkits | ~8 MB | 44 tools, 7 packages |
-| Source files | ~40K lines | 157 PHP files in `src/` |
-| Runtime dependencies | 8 direct, 27 total | Minimal dependency tree |
+| Source files | ~90K lines | 420 PHP files in `src/` |
+| Runtime dependencies | 13 direct, 41 total | Composer packages, excluding dev |
 
 ### OPcache & JIT
 
