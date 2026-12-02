@@ -11,7 +11,8 @@ use PDO;
  *
  * Records the response a creator produced under an `(key, route, actor)` tuple so
  * a repeated request carrying the same `Idempotency-Key` replays the original
- * response instead of minting a second resource. The `idempotency_keys` table is
+ * response instead of minting a second resource. Each record also keeps a hash
+ * of the concrete request, so a key reused for a different request is detectable. The `idempotency_keys` table is
  * owned by SessionStorage::createTables(); this class is the sole reader/writer.
  */
 final class IdempotencyStore
@@ -21,12 +22,12 @@ final class IdempotencyStore
     /**
      * Return the response recorded for this tuple, or null if none was seen.
      *
-     * @return array{status: int, body: string, content_type: string}|null
+     * @return array{status: int, body: string, content_type: string, request_hash: string}|null
      */
     public function lookup(string $key, string $route, string $actor): ?array
     {
         $stmt = $this->pdo->prepare(
-            'SELECT status, body, content_type FROM idempotency_keys
+            'SELECT status, body, content_type, request_hash FROM idempotency_keys
              WHERE "key" = :key AND route = :route AND actor = :actor
              LIMIT 1',
         );
@@ -41,6 +42,7 @@ final class IdempotencyStore
             'status' => (int) $row['status'],
             'body' => (string) $row['body'],
             'content_type' => (string) $row['content_type'],
+            'request_hash' => (string) $row['request_hash'],
         ];
     }
 
@@ -53,16 +55,25 @@ final class IdempotencyStore
      * INSERT OR IGNORE: the first writer wins under a concurrent-duplicate race,
      * so the recorded response stays stable for later replays.
      */
-    public function record(string $key, string $route, string $actor, int $status, string $body, string $contentType): void
+    public function record(
+        string $key,
+        string $route,
+        string $actor,
+        string $requestHash,
+        int $status,
+        string $body,
+        string $contentType,
+    ): void
     {
         $stmt = $this->pdo->prepare(
-            'INSERT OR IGNORE INTO idempotency_keys ("key", route, actor, status, body, content_type, created_at)
-             VALUES (:key, :route, :actor, :status, :body, :content_type, :created_at)',
+            'INSERT OR IGNORE INTO idempotency_keys ("key", route, actor, request_hash, status, body, content_type, created_at)
+             VALUES (:key, :route, :actor, :request_hash, :status, :body, :content_type, :created_at)',
         );
         $stmt->execute([
             ':key' => $key,
             ':route' => $route,
             ':actor' => $actor,
+            ':request_hash' => $requestHash,
             ':status' => $status,
             ':body' => $body,
             ':content_type' => $contentType,

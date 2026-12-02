@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace CoquiBot\Coqui\Api\Middleware;
 
+use CoquiBot\Coqui\Api\ApiErrorCode;
+use CoquiBot\Coqui\Api\Router;
 use CoquiBot\Coqui\Storage\IdempotencyStore;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\UploadedFileInterface;
 use React\Http\Message\Response;
 use React\Stream\ReadableStreamInterface;
 
@@ -17,7 +20,8 @@ use React\Stream\ReadableStreamInterface;
  * header is deduplicated: the first request runs the handler and its response is
  * recorded under the `(key, route, actor)` tuple; a later request with the same
  * tuple replays that stored response WITHOUT re-invoking the handler, so the
- * side-effect happens exactly once. Requests without the header, and requests to
+ * side-effect happens exactly once. The replay also requires the same concrete
+ * path and body; a key reused for a different request returns `409 conflict`. Requests without the header, and requests to
  * non-creator routes, pass through unchanged.
  *
  * The set of creator routes is supplied at construction (method + path template)
@@ -66,13 +70,21 @@ final class IdempotencyMiddleware
         }
 
         $actor = $this->actor($request);
+        $requestHash = $this->requestHash($request);
 
         $stored = $this->store->lookup($key, $route, $actor);
         if ($stored !== null) {
+            if (!hash_equals($stored['request_hash'], $requestHash)) {
+                return Router::errorResponse(
+                    ApiErrorCode::CONFLICT,
+                    'Idempotency-Key was already used for a different request',
+                );
+            }
+
             return $this->replay($stored);
         }
 
-        return $this->recordAndBuffer($key, $route, $actor, $next($request));
+        return $this->recordAndBuffer($key, $route, $actor, $requestHash, $next($request));
     }
 
     /**
@@ -85,7 +97,13 @@ final class IdempotencyMiddleware
      * once, re-materialised, and persisted so it can be both stored and replayed.
      * Typed against the PSR interface so header/body access is contract-level.
      */
-    private function recordAndBuffer(string $key, string $route, string $actor, ResponseInterface $response): Response
+    private function recordAndBuffer(
+        string $key,
+        string $route,
+        string $actor,
+        string $requestHash,
+        ResponseInterface $response,
+    ): Response
     {
         if ($this->isStreaming($response)) {
             // Live stream: return the original response unchanged, record nothing.
@@ -100,7 +118,7 @@ final class IdempotencyMiddleware
 
         $body = (string) $response->getBody();
         $contentType = $response->getHeaderLine('Content-Type');
-        $this->store->record($key, $route, $actor, $response->getStatusCode(), $body, $contentType);
+        $this->store->record($key, $route, $actor, $requestHash, $response->getStatusCode(), $body, $contentType);
 
         return new Response(
             $response->getStatusCode(),
@@ -148,6 +166,31 @@ final class IdempotencyMiddleware
     }
 
     /**
+     * Digest of the concrete request: path plus body. A multipart body is hashed
+     * from its parsed fields and file contents, because clients pick a fresh
+     * boundary on every send and a retry would otherwise never match.
+     */
+    private function requestHash(ServerRequestInterface $request): string
+    {
+        $parts = [$request->getUri()->getPath()];
+
+        if (stripos($request->getHeaderLine('Content-Type'), 'multipart/form-data') !== false) {
+            $parts[] = json_encode($request->getParsedBody()) ?: '';
+            foreach ($request->getUploadedFiles() as $field => $file) {
+                if ($file instanceof UploadedFileInterface) {
+                    $stream = $file->getStream();
+                    $parts[] = $field . ':' . hash('sha256', (string) $stream);
+                    $stream->rewind();
+                }
+            }
+        } else {
+            $parts[] = (string) $request->getBody();
+        }
+
+        return hash('sha256', implode("\n", $parts));
+    }
+
+    /**
      * Stable per-principal discriminator. coqui authenticates against a single
      * shared API key, so all authenticated callers are one principal; a Bearer
      * token is folded to a short digest (never stored raw), otherwise 'anon'.
@@ -163,7 +206,7 @@ final class IdempotencyMiddleware
     }
 
     /**
-     * @param array{status: int, body: string, content_type: string} $stored
+     * @param array{status: int, body: string, content_type: string, request_hash: string} $stored
      */
     private function replay(array $stored): Response
     {

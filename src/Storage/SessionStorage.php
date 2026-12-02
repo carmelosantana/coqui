@@ -476,6 +476,7 @@ final class SessionStorage
                 status       INTEGER NOT NULL,
                 body         TEXT NOT NULL,
                 content_type TEXT NOT NULL DEFAULT '',
+                request_hash TEXT NOT NULL DEFAULT '',
                 created_at   TEXT NOT NULL,
                 PRIMARY KEY ("key", route, actor)
             )
