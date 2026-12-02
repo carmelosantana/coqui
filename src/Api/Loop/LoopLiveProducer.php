@@ -37,13 +37,41 @@ final readonly class LoopLiveProducer
             'current_iteration' => max(0, $currentIteration),
             'current_stage' => max(0, $currentStage),
             'budget' => [
-                'tokens_used' => 0,
+                'tokens_used' => $this->store->tokensUsed($loopId),
                 'iterations_used' => max(0, $currentIteration),
                 'max_iterations' => $maxIterations,
-                'elapsed_ms' => 0,
+                'elapsed_ms' => $loop !== null ? $this->elapsedMs($loop) : 0,
             ],
             'stages' => $this->currentStages($loopId),
         ];
+    }
+
+    /**
+     * Milliseconds from the loop's start to its completion, or to now while it runs.
+     *
+     * @param array<string, mixed> $loop
+     */
+    private function elapsedMs(array $loop): int
+    {
+        $started = is_string($loop['started_at'] ?? null) ? $loop['started_at'] : '';
+        if ($started === '') {
+            return 0;
+        }
+
+        $completed = is_string($loop['completed_at'] ?? null) && $loop['completed_at'] !== ''
+            ? $loop['completed_at']
+            : 'now';
+
+        try {
+            $from = new \DateTimeImmutable($started);
+            $to = new \DateTimeImmutable($completed);
+        } catch (\Exception) {
+            return 0;
+        }
+
+        $ms = (int) round(((float) $to->format('U.u') - (float) $from->format('U.u')) * 1000);
+
+        return max(0, $ms);
     }
 
     /**
