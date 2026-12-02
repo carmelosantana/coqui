@@ -15,7 +15,7 @@ The API is built on ReactPHP and runs as a long-lived PHP process. It shares the
 
 ## Changelog
 
-- The `POST /api/v1/sessions/{id}/messages` SSE stream carries only `token`, `tool_call`, `tool_result`, `question`, a terminal `done` (the turn record), and an `error` frame when the stream itself fails. There is no `connected` or `complete` frame; the rich turn result is the `?stream=false` body. Frames carry `id:` cursors for `Last-Event-ID` reconnects.
+- The `POST /api/v1/sessions/{id}/messages` SSE stream carries only `token`, `tool_call`, `tool_result`, `question`, a terminal `done` (the turn record), and an `error` frame when the stream itself fails. There is no `connected` or `complete` frame; the rich turn result is the `?stream=false` body. Frames carry `id:` cursors; `Last-Event-ID` or `?since` only filters frames older than the cursor. Every `POST` starts a new turn, so retrying a dropped stream reruns the prompt and its tools. Check `GET /sessions/{id}/turns` for the earlier turn before retrying.
 - Session requests and filters use `persona_id`, not `persona`. `POST /api/v1/sessions` ignores `model`; set it with `PATCH`.
 - `PATCH /api/v1/sessions/{id}` accepts only `title`, `pinned`, `status`, `model`, and `workspace`, rejects unknown fields with `422`, and honours `If-Match` (`409 version_conflict`).
 - A persona-session conflict is `409 conflict` (there is no `persona_session_active` code). `GET /api/v1/sessions` returns a cursor page (`data`, `next_cursor`).
@@ -172,7 +172,7 @@ http://192.168.1.100:3300
 ## Content Type
 
 Most request bodies must be JSON with `Content-Type: application/json`.
-The content upload endpoint accepts `Content-Type: multipart/form-data` or a raw binary body typed by its own `Content-Type`.
+The content upload endpoint takes `Content-Type: multipart/form-data`. Its handler also understands a raw binary body, but the content-type check rejects non-JSON types with `415` first (see [Content-Type Enforcement](#content-type-enforcement)), so use multipart.
 All responses return `Content-Type: application/json` unless noted otherwise (SSE streams use `text/event-stream`, file downloads use the file's MIME type).
 
 ## Error Format
@@ -346,7 +346,7 @@ Session endpoints return the stored session row. Its fields are:
 | `title` | string or `null` | Session title |
 | `active_project_id` | string or `null` | Active project, if any |
 | `kind` | string | `chat` or `loop_workscope` |
-| `pinned` | bool | Pinned flag (`0`/`1` on create, resolve, and member responses) |
+| `pinned` | bool | Pinned flag (`0`/`1` on create, resolve, member, `PATCH`, and summary responses) |
 | `workspace` | string or `null` | Rooted workspace path, if set |
 | `version` | int | Optimistic-concurrency version; each applied `PATCH` adds one |
 | `status` | string | `active`, `closed`, or `archived` |
@@ -1252,7 +1252,7 @@ Files are content-addressed blobs. An upload persists the bytes once (deduplicat
 
 #### `POST /api/v1/sessions/{id}/files`
 
-Upload a single content blob to a session. Accepts either `multipart/form-data` (the first uploaded file is stored) or a raw binary request body (the bytes are the body, the MIME type is the request `Content-Type`).
+Upload a single content blob to a session as `multipart/form-data` (the first uploaded file is stored). The handler also reads a raw binary body typed by its own `Content-Type`, but `ContentTypeMiddleware` currently returns `415` for any non-JSON, non-multipart type before the handler runs, so raw uploads fail today.
 
 The blob is stored content-addressed: the response is a CAP `content.json` object keyed by the SHA-256 of the bytes. Re-uploading identical bytes returns the existing object (the same `content_ref`).
 
@@ -1266,15 +1266,6 @@ Multipart:
 curl -X POST http://127.0.0.1:3300/api/v1/sessions/{id}/files \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -F "files[]=@screenshot.png"
-```
-
-Raw binary:
-
-```bash
-curl -X POST http://127.0.0.1:3300/api/v1/sessions/{id}/files \
-  -H "Authorization: Bearer YOUR_API_KEY" \
-  -H "Content-Type: text/markdown" \
-  --data-binary @notes.md
 ```
 
 **Response `201`**
@@ -1487,7 +1478,7 @@ A turn from another session returns `404 turn_not_found`.
 
 Get the stored event log for a turn without the nested message payload. This is useful when the client wants to reconstruct progress UI from historical runs.
 
-These are Coqui's internal event names, not the live SSE frames. The live stream sends `token` for `text_delta` and `done` for `complete`, and drops the rest. Up to 500 events are returned, oldest first. `id` is the same event number the live stream encodes as its cursor.
+These are Coqui's internal event names, not the live SSE frames. The live stream maps `text_delta` to `token` and `complete` to `done`, passes `tool_call`, `tool_result`, and `question` through in its own shape, and drops the rest (see **SSE Event Types** under `POST /api/v1/sessions/{id}/messages`). Up to 500 events are returned, oldest first. `id` is the same event number the live stream encodes as its cursor.
 
 | Event | Data | Meaning |
 |-------|------|---------|
@@ -2636,7 +2627,7 @@ A project is a lightweight named working scope backed by a workspace directory (
 
 These routes are registered only when the server has a project store, which a normal boot provides.
 
-A project record has `id`, `title`, `slug`, `description`, `status` (`active`, `completed`, or `archived`), `created_at`, and `updated_at`. Every project response except delete wraps it as `{"project": {...}}`.
+A project record has `id`, `title`, `slug`, `description`, `status` (`active`, `completed`, or `archived`), `created_at`, and `updated_at`. Single-project responses wrap it as `{"project": {...}}`; the list returns `{"projects": [...], "count": n}`, and delete returns its own confirmation.
 
 #### `GET /api/v1/projects`
 
@@ -2996,7 +2987,7 @@ An empty `content` returns `400 missing_field`; more than 1 MiB returns `413 pay
 
 #### `POST /api/v1/tasks/{id}/cancel`
 
-Cancel a running or pending task. Running tasks receive `SIGTERM`; pending tasks are cancelled immediately.
+Cancel a running or pending task. Pending tasks are cancelled immediately. For a running task the server sends `SIGTERM` to the process group it recorded at spawn, which is the short-lived `setsid` wrapper, so the worker may keep running; `cancelling` means the signal was sent, not that the task stopped. Poll `GET /tasks/{id}` for the terminal `status` rather than matching cancellation text.
 
 **Response `200`**
 
@@ -3129,7 +3120,7 @@ List artifacts for a session, most recently updated first.
 }
 ```
 
-List rows carry the stored `content` column, which is empty because content lives in the file at `path`. `GET` on a single artifact reads the file content.
+The list reads at most the 200 most recently updated artifacts and pages within that window, so `next_cursor: null` can arrive before older artifacts are reached. List rows carry the stored `content` column, which is empty because content lives in the file at `path`. `GET` on a single artifact reads the file content.
 
 #### `GET /api/v1/sessions/{id}/artifacts/{artifactId}`
 
@@ -3258,6 +3249,8 @@ The `request.format` is `single_select`, `multi_select`, or `free_text`. A `409 
 #### `POST /api/v1/sessions/{id}/turns/{turnId}/answer`
 
 Answer the pending question raised by an interactive turn — the **Core answer path** a client reaches after receiving a `question` SSE event. The event's `data.question_id` correlates the frame to the pending question; the client answers by posting the answer body to the turn. This route is CORE (never behind the optional `questions` profile), so answering a turn's blocking question never requires that capability.
+
+`{turnId}` here is the turn **process** id (`turn_process_id`), not the turn row `id`. The turn row is created when the turn starts, so a client can read it from `latest_turn.turn_process_id` in the session summary or from `GET /sessions/{id}/turns` while the question is pending. If you only have the `question_id`, use the question-id endpoint above instead.
 
 The request body is identical to the question-id answer endpoint above (`selected` / `text`), and both endpoints share a single validate-and-record path.
 
@@ -4835,6 +4828,12 @@ Only `POST`, `PUT`, and `PATCH` requests are checked. Prompt-bearing fields such
 }
 ```
 
+### Idempotency Keys
+
+These creator routes honour an `Idempotency-Key` header: `POST /sessions`, `POST /sessions/{id}/members`, `POST /sessions/{id}/files`, `POST /sessions/{id}/artifacts`, `POST /personas`, `POST /tasks`, `POST /schedules`, and `POST /loops`. The first request runs and its buffered response is stored; a later request with the same key replays that stored response without running the handler again. Streaming responses are never stored. Other routes, including `POST /sessions/{id}/messages`, ignore the header.
+
+The key is matched by route template and caller only, not by the concrete path or the request body. Reusing a key for a different session or a different body replays the first response, so generate a fresh key for every distinct request.
+
 ## CORS
 
 With an API key, the server includes CORS headers on all responses and by default allows all origins (`*`); the bearer key still guards every request. Without an API key, the server sends **no** CORS headers by default, refuses any `Host` header other than `127.0.0.1`, `localhost` or `[::1]` (a DNS-rebinding guard), and refuses browser requests that carry an `Origin` you have not listed (`403 forbidden`). Clients that send no `Origin` (curl, the CLI, SDKs) are unaffected. Allow specific browser origins with the `--cors-origin` flag:
@@ -4940,7 +4939,7 @@ Mutating REPL workflows such as `/config edit`, `/roles update`, and most schedu
 | `GET` | `/api/v1/sessions/{id}/messages` | Yes | List messages |
 | `POST` | `/api/v1/sessions/{id}/messages` | Yes | Send prompt (`SSE` by default, `?stream=false` for blocking) |
 | `DELETE` | `/api/v1/sessions/{id}/messages/{messageId}` | Yes | Delete a message |
-| `POST` | `/api/v1/sessions/{id}/files` | Yes | Upload a content blob (multipart or raw binary) |
+| `POST` | `/api/v1/sessions/{id}/files` | Yes | Upload a content blob (multipart) |
 | `GET` | `/api/v1/sessions/{id}/files/{fileId}` | Yes | Download a blob by `content_ref` (Range-aware) |
 | `GET` | `/api/v1/sessions/{id}/turns` | Yes | List turns |
 | `GET` | `/api/v1/sessions/{id}/turns/{turnId}` | Yes | Get turn with messages |
