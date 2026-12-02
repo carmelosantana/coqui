@@ -4,7 +4,7 @@
     "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
     "This file is @generated automatically"
   ],
-  "content-hash": "13446dc657d3929c480bde2f2d0b2026",
+  "content-hash": "c47841fc9814dce5251ac09e6deb77d0",
   "packages": [
     {
       "name": "carmelosantana/coqui-toolkit-images",
@@ -93,16 +93,16 @@
     },
     {
       "name": "carmelosantana/php-agents",
-      "version": "v0.22.0",
+      "version": "v0.23.0",
       "source": {
         "type": "git",
         "url": "https://github.com/carmelosantana/php-agents.git",
-        "reference": "b84cdb1f4d7be07b518614ee7da57a7d4c22a642"
+        "reference": "6f1cd0aa19261645cbab66ac0e68b323a46705a8"
       },
       "dist": {
         "type": "zip",
-        "url": "https://api.github.com/repos/carmelosantana/php-agents/zipball/b84cdb1f4d7be07b518614ee7da57a7d4c22a642",
-        "reference": "b84cdb1f4d7be07b518614ee7da57a7d4c22a642",
+        "url": "https://api.github.com/repos/carmelosantana/php-agents/zipball/6f1cd0aa19261645cbab66ac0e68b323a46705a8",
+        "reference": "6f1cd0aa19261645cbab66ac0e68b323a46705a8",
         "shasum": ""
       },
       "require": {
@@ -113,7 +113,8 @@
       },
       "require-dev": {
         "pestphp/pest": "^4.0",
-        "phpstan/phpstan": "^2.0"
+        "php-cs-fixer/shim": "^3.95.32",
+        "phpstan/phpstan": "^2.1.31"
       },
       "suggest": {
         "hkulekci/qdrant": "Vector similarity search for persistent agent memory",
@@ -147,9 +148,9 @@
       ],
       "support": {
         "issues": "https://github.com/carmelosantana/php-agents/issues",
-        "source": "https://github.com/carmelosantana/php-agents/tree/v0.22.0"
+        "source": "https://github.com/carmelosantana/php-agents/tree/v0.23.0"
       },
-      "time": "2026-12-01T11:41:04+00:00"
+      "time": "2026-12-02T15:57:53+00:00"
     },
     {
       "name": "carmelosantana/php-pathhelper",
