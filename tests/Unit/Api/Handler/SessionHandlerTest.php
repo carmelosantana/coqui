@@ -1009,3 +1009,27 @@ test('session handler update rejects changes to closed sessions', function () {
         cleanupApiSessionHandlerFixture($fixture);
     }
 });
+test('session handler PATCH returns pinned as a bool', function () {
+    $fixture = createApiSessionHandlerFixture();
+
+    try {
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+
+        $response = $fixture['handler']->update(
+            new ServerRequest(
+                'PATCH',
+                '/api/v1/sessions/' . $sessionId,
+                ['Content-Type' => 'application/json'],
+                json_encode(['pinned' => true]) ?: '',
+            ),
+            $sessionId,
+        );
+        $body = json_decode((string) $response->getBody(), true);
+
+        expect($response->getStatusCode())->toBe(200);
+        expect($body['pinned'])->toBeTrue();
+        expect($fixture['storage']->getSession($sessionId)['pinned'])->toBeTrue();
+    } finally {
+        cleanupApiSessionHandlerFixture($fixture);
+    }
+});

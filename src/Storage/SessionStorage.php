@@ -2038,7 +2038,7 @@ final class SessionStorage
         // CAP 0.5.0 fields. Default-tolerant so rows from SELECTs that omit the new
         // columns still normalize. model passes through nullable (null ⇒ inherit).
         $row['kind'] = is_string($row['kind'] ?? null) && $row['kind'] !== '' ? $row['kind'] : 'chat';
-        $row['pinned'] = (int) ($row['pinned'] ?? 0);
+        $row['pinned'] = (bool) ($row['pinned'] ?? false);
         $row['version'] = is_scalar($row['version'] ?? null) ? max(1, (int) $row['version']) : 1;
         $row['workspace'] = is_string($row['workspace'] ?? null) && $row['workspace'] !== ''
             ? $row['workspace']
