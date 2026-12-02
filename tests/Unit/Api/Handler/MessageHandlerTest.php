@@ -353,3 +353,37 @@ test('tool_result with no correlating tool_call_id is dropped', function () {
 
     expect($mapped)->toBeNull();
 });
+test('blocking result finds the complete event past the first 500 events', function () {
+    $turnProcessId = $this->storage->createTurnProcess($this->sessionId, 'Long turn');
+    for ($i = 0; $i < 600; $i++) {
+        $this->storage->appendTurnEvent($turnProcessId, 'text_delta', ['content' => 'x']);
+    }
+    $this->storage->appendTurnEvent($turnProcessId, 'complete', ['content' => 'done', 'error' => null]);
+
+    $result = extractMessageHandlerCompleteResult($this->handler, $turnProcessId);
+
+    expect($result)->not->toBeNull();
+    expect($result['content'])->toBe('done');
+});
+
+test('live stream drain writes every pending event, not just one page', function () {
+    $turnProcessId = $this->storage->createTurnProcess($this->sessionId, 'Long turn');
+    for ($i = 0; $i < 250; $i++) {
+        $this->storage->appendTurnEvent($turnProcessId, 'text_delta', ['content' => 'x']);
+    }
+    $this->storage->appendTurnEvent($turnProcessId, 'complete', ['content' => 'done', 'error' => null]);
+
+    $stream = new \React\Stream\ThroughStream();
+    $written = '';
+    $stream->on('data', function (string $chunk) use (&$written): void {
+        $written .= $chunk;
+    });
+
+    $lastEventId = null;
+    $method = new ReflectionMethod(MessageHandler::class, 'drainTurnEvents');
+    $method->invokeArgs($this->handler, [$stream, $turnProcessId, $this->sessionId, &$lastEventId]);
+
+    expect(substr_count($written, "event: token\n"))->toBe(250);
+    expect(substr_count($written, "event: done\n"))->toBe(1);
+    expect($lastEventId)->toBe(251);
+});

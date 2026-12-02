@@ -2752,23 +2752,30 @@ final class SessionStorage
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * Every event of a turn process, oldest first, with `data` decoded.
+     *
+     * @return list<array{id: int, event_type: string, data: mixed, created_at: string}>
      */
-    public function getDecodedTurnEvents(string $turnProcessId, int $limit = 500): array
+    public function getDecodedTurnEvents(string $turnProcessId): array
     {
-        return array_map(
-            function (array $event): array {
-                $data = $event['data'] ?? '{}';
+        $decoded = [];
+        $sinceId = null;
 
-                return [
+        do {
+            $page = $this->getTurnEvents($turnProcessId, $sinceId, 500);
+            foreach ($page as $event) {
+                $data = $event['data'] ?? '{}';
+                $decoded[] = [
                     'id' => (int) $event['id'],
                     'event_type' => (string) $event['event_type'],
                     'data' => is_string($data) ? (json_decode($data, true) ?? new \stdClass()) : $data,
                     'created_at' => (string) $event['created_at'],
                 ];
-            },
-            $this->getTurnEvents($turnProcessId, limit: $limit),
-        );
+                $sinceId = (int) $event['id'];
+            }
+        } while ($page !== []);
+
+        return $decoded;
     }
 
     /**
@@ -3349,6 +3356,26 @@ final class SessionStorage
         $stmt->execute();
 
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * The newest turn event of one type, or null when there is none.
+     *
+     * @return array{id: int|string, event_type: string, data: string|null, created_at: string}|null
+     */
+    public function getLatestTurnEvent(string $turnProcessId, string $eventType): ?array
+    {
+        $stmt = $this->db->prepare(<<<SQL
+            SELECT id, event_type, data, created_at
+            FROM turn_events
+            WHERE turn_process_id = :turn_process_id AND event_type = :event_type
+            ORDER BY id DESC
+            LIMIT 1
+        SQL);
+        $stmt->execute(['turn_process_id' => $turnProcessId, 'event_type' => $eventType]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+        return $row === false ? null : $row;
     }
 
     /**
