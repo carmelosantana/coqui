@@ -19,6 +19,10 @@ The API is built on ReactPHP and runs as a long-lived PHP process. It shares the
 - Session requests and filters use `persona_id`, not `persona`. `POST /api/v1/sessions` ignores `model`; set it with `PATCH`.
 - `PATCH /api/v1/sessions/{id}` accepts only `title`, `pinned`, `status`, `model`, and `workspace`, rejects unknown fields with `422`, and honours `If-Match` (`409 version_conflict`).
 - A persona-session conflict is `409 conflict` (there is no `persona_session_active` code). `GET /api/v1/sessions` returns a cursor page (`data`, `next_cursor`).
+- Role, persona, artifact, schedule, and loop-definition lists are cursor pages (`data`, `next_cursor`); the old `roles`/`personas`/`artifacts`/`items`/`definitions` keys and `count` are gone.
+- `POST`/`PATCH /api/v1/personas` take the strict CAP persona body (`avatar`, `model`, `allowed_roles`, `soul` …; no `description`) and return a `persona.json` object. `GET /api/v1/config/models` returns CAP model objects (`context_window`, `capabilities`, `tokenizer_hint`).
+- `GET /api/v1/loops/{id}/live` returns the CAP `loop-live.json` snapshot, and `GET /api/v1/loops/{id}/iterations/{iterationId}` returns `{iteration, stages}`.
+- Credential not-found is `404 not_found`; an unsupported restart is `409 conflict`.
 - A stopped turn records a `cancelled` turn event instead of an `error` event reading `Task cancelled`.
 - Added the Core turn-scoped answer path `POST /api/v1/sessions/{id}/turns/{turnId}/answer` (`submitTurnAnswer`): a client answers a turn's blocking `ask_user` question here after the `question` SSE frame (which now carries `data.question_id`), without the optional `questions` profile.
 - Added structured questions: `GET /api/v1/sessions/{id}/questions`, `POST /api/v1/sessions/{id}/questions/{questionId}/answer`, and the `question` SSE turn-event (see [Questions](#questions) and [QUESTIONS.md](QUESTIONS.md)).
@@ -1758,42 +1762,58 @@ Returns all roles with full metadata. The response merges three layers:
 2. **Config roles** — defined in `openclaw.json` under `agents.defaults.roles`.
 3. **Custom roles** — user-created role files in `roles/`.
 
-Supports two optional picker-oriented query parameters:
+**Query Parameters**
 
-- `persona={name}` resolves models and role overrides for a specific persona and filters out roles disallowed by that persona's `preferences.json` role policy.
-- `selectable=true` excludes template-only roles such as internal utility roles.
+| Param | Type | Default | Description |
+|-------|------|---------|-------------|
+| `persona` | string | unset | Resolve models and role overrides for this persona and drop roles its `preferences.json` policy disallows. An unknown persona returns `400 validation_error` |
+| `selectable` | bool | `false` | Exclude template-only roles such as internal utility roles |
+| `limit` | int | `50` | Page size (capped at 100) |
+| `cursor` | string | unset | `next_cursor` from the previous page |
+
+Roles are sorted by name.
 
 **Response `200`**
 
 ```json
 {
-  "roles": [
-    {
-      "name": "orchestrator",
-      "model": "openai/gpt-5",
-      "display_name": "Orchestrator",
-      "description": "Primary system role with full tool access...",
-      "access_level": "full",
-      "is_builtin": true,
-      "is_system": true,
-      "editable": false
-    },
+  "data": [
     {
       "name": "coder",
-      "model": "openai/gpt-5",
       "display_name": "Coder",
       "description": "Writes and refactors code",
       "access_level": "full",
       "is_builtin": false,
       "is_system": false,
-      "editable": true
+      "editable": true,
+      "version": 2,
+      "model": "openai/gpt-5",
+      "persona": null,
+      "selectable": true,
+      "persona_override": false
+    },
+    {
+      "name": "orchestrator",
+      "display_name": "Orchestrator",
+      "description": "Primary system role with full tool access...",
+      "access_level": "full",
+      "is_builtin": true,
+      "is_system": true,
+      "editable": false,
+      "version": 1,
+      "model": "openai/gpt-5",
+      "persona": null,
+      "selectable": true,
+      "persona_override": false
     }
   ],
-  "count": 2,
+  "next_cursor": null,
   "persona": null,
   "selectable_only": false
 }
 ```
+
+(Role entries are trimmed; they carry the role's stored metadata plus `version`, `model`, `persona`, `selectable`, and `persona_override`.)
 
 #### `GET /api/v1/roles`
 
@@ -1805,7 +1825,7 @@ Unlike the config route, this alias defaults to `selectable=true` so picker UIs 
 
 Get a single role with full details. System roles return metadata without instructions. Custom roles include the full instruction text.
 
-Supports `?persona={name}` to resolve persona-specific role overrides and effective models.
+Supports `?persona={name}` to resolve persona-specific role overrides and effective models. A role the persona disallows returns `404 role_not_found`.
 
 **Response `200`** (custom role):
 
@@ -1877,17 +1897,18 @@ Deleting roles remains a REPL-only operation.
 
 #### `GET /api/v1/config/personas`
 
-Lists discovered personas so clients can offer a persona picker instead of manual text entry.
+Lists discovered personas so clients can offer a persona picker instead of manual text entry. Personas are sorted by name and paged with `limit` (default 50, capped at 100) and `cursor`.
 
 **Response `200`**
 
 ```json
 {
-  "personas": [
+  "data": [
     {
       "name": "caelum",
       "display_name": "Caelum",
       "description": "A calm companion.",
+      "version": 1,
       "model": "anthropic/claude-sonnet-4-20250514",
       "is_default": true,
       "allowed_roles": ["analyst", "orchestrator"],
@@ -1901,6 +1922,7 @@ Lists discovered personas so clients can offer a persona picker instead of manua
       "name": "trinity",
       "display_name": "Trinity",
       "description": "A precise hacker and guide.",
+      "version": 3,
       "model": null,
       "is_default": false,
       "allowed_roles": ["analyst", "orchestrator"],
@@ -1911,7 +1933,7 @@ Lists discovered personas so clients can offer a persona picker instead of manua
       "has_role_restrictions": false
     }
   ],
-  "count": 2,
+  "next_cursor": null,
   "default_persona": "caelum"
 }
 ```
@@ -1990,6 +2012,7 @@ Return a single persona record with picker-friendly policy details.
   "name": "caelum",
   "display_name": "Caelum",
   "description": "A calm companion.",
+  "version": 1,
   "model": "anthropic/claude-sonnet-4-20250514",
   "is_default": true,
   "allowed_roles": ["analyst", "orchestrator"],
@@ -2075,7 +2098,7 @@ Return a single persona record with picker-friendly policy details.
 
 `preferences` remains the inspection-oriented summary. `preference_values` is the curated value payload intended for app-side preference editors. `preference_document` is the raw persisted preference document for clients that need to merge curated edits without dropping unsupported keys.
 
-**Response `404`** — persona not found.
+**Response `404`** — `not_found`, persona not found.
 
 #### `GET /api/v1/personas`
 
@@ -2087,66 +2110,75 @@ App-facing alias for `GET /api/v1/config/personas/{name}`.
 
 #### `POST /api/v1/personas`
 
-Create a new persona for app onboarding and persona-first setup flows.
+Create a new persona. The body is a strict CAP persona authoring object.
 
-This first phase-1 slice supports:
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | string | Yes | Lowercase persona slug: letters, numbers, hyphens, or underscores |
+| `avatar` | object | Yes | Avatar descriptor (any JSON object) |
+| `model` | string | Yes | Model ID, written to the `soul.md` frontmatter |
+| `allowed_roles` | string[] | Yes | Non-empty list of role names that includes `orchestrator` |
+| `soul` | string | Yes | Markdown body for `soul.md` |
+| `backstory` | string or `null` | No | Markdown written to `backstory.md` |
+| `context` | string[] or `null` | No | Context entries |
+| `preferences` | object or `null` | No | Preferences object |
 
-- `name`: required lowercase persona slug using letters, numbers, hyphens, or underscores
-- `description`: optional shortcut used to generate a default `soul.md` when `soul` is omitted
-- `soul`: optional full markdown body for `soul.md`
-- `backstory`: optional markdown content written to `backstory.md`
-- `preferences`: optional typed preferences payload saved to `preferences.json`
-
-Provide either `description` or `soul`.
+Any other key (including the old `description` shortcut) returns `422 validation_error` with `details.unexpected_fields`. `avatar`, `allowed_roles`, `context`, and `preferences` are stored in the persona's `identity.json`.
 
 **Request Body**
 
 ```json
 {
   "name": "nova",
-  "description": "A bold collaborative strategist.",
-  "backstory": "## Origins\n\nBuilt for focused strategic support.",
-  "preferences": {
-    "behavior": {
-      "planning_mode": "structured"
-    },
-    "prompts": {
-      "features": {
-        "projects": false,
-        "loops": true
-      }
-    }
-  }
+  "avatar": { "emoji": "🌟" },
+  "model": "anthropic/claude-sonnet-4",
+  "allowed_roles": ["orchestrator", "coder"],
+  "soul": "# Nova\n\nA bold collaborative strategist.",
+  "backstory": "## Origins\n\nBuilt for focused strategic support."
 }
 ```
 
 **Response `201`**
 
-Returns the same persona detail shape as `GET /api/v1/personas/{name}`. The new persona is immediately visible in subsequent list and detail requests without a server restart.
+The persona as a CAP `persona.json` object. The new persona is visible in subsequent list and detail requests without a server restart.
 
-**Response `409`** — persona already exists.
+```json
+{
+  "id": "persona_nova",
+  "name": "Nova",
+  "avatar": { "emoji": "🌟" },
+  "model": "anthropic/claude-sonnet-4",
+  "allowed_roles": ["orchestrator", "coder"],
+  "soul": "# Nova\n\nA bold collaborative strategist.",
+  "backstory": "## Origins\n\nBuilt for focused strategic support.",
+  "context": null,
+  "preferences": null,
+  "version": 1,
+  "created_at": "2026-05-10T00:00:00Z",
+  "updated_at": "2026-05-10T00:00:00Z"
+}
+```
 
-**Response `400`** — invalid name, invalid JSON body, invalid preferences, or missing `description`/`soul`.
+`name` here is the display name from `soul.md`; the slug is in `id` after `persona_`. When `soul.md` declares no model, `model` reads `anthropic/claude-sonnet-4`.
+
+**Response `409`** — `conflict`, persona already exists.
+
+**Response `422`** — `validation_error`: invalid or missing fields, a body that is not a JSON object, or unexpected fields.
 
 #### `PATCH /api/v1/personas/{name}`
 
-Update an existing persona for onboarding and persona management flows.
+Update an existing persona. Send any of `avatar`, `model`, `allowed_roles`, `soul`, `backstory`, `context`, or `preferences`, with the same rules as `POST`. `backstory`, `context`, and `preferences` accept `null` to clear them. `soul` replaces the `soul.md` body and keeps the model frontmatter.
 
-This initial update slice supports:
+`name` may be sent only if it equals the current slug; renaming returns `422 validation_error`. Any other key or an empty body returns `422 validation_error`.
 
-- `description`: rewrites the generated `soul.md` body while preserving existing frontmatter when present
-- `soul`: replaces the `soul.md` body and preserves existing frontmatter unless the new markdown already includes its own frontmatter
-- `backstory`: string to write `backstory.md`, or `null` to remove it
-- `preferences`: typed preferences object to write `preferences.json`, or `null` to remove it
-
-Persona renaming is not supported by this endpoint yet.
+Send `If-Match: <version>` to guard the write. A stale version returns `409 version_conflict` with `details: {expected_version, current_version}`. Each successful `PATCH` increments `version`.
 
 **Request Body**
 
 ```json
 {
-  "description": "A calmer guide for long-running conversations.",
-  "backstory": "## Revisions\n\nUpdated during onboarding.",
+  "soul": "# Caelum\n\nA calmer guide for long-running conversations.",
+  "backstory": null,
   "preferences": {
     "prompts": {
       "features": {
@@ -2160,11 +2192,9 @@ Persona renaming is not supported by this endpoint yet.
 
 **Response `200`**
 
-Returns the same persona detail shape as `GET /api/v1/personas/{name}`.
+The updated persona as a CAP `persona.json` object (same shape as the `POST` response).
 
-**Response `400`** — invalid JSON, invalid preferences, unsupported rename attempt, or no supported fields.
-
-**Response `404`** — persona not found.
+**Response `404`** — `not_found`, persona not found.
 
 #### `DELETE /api/v1/personas/{name}`
 
@@ -2181,15 +2211,15 @@ This initial slice intentionally refuses to delete the configured default person
 }
 ```
 
-**Response `404`** — persona not found.
+**Response `404`** — `not_found`, persona not found.
 
-**Response `409`** — the requested persona is still the configured default persona.
+**Response `409`** — `conflict`, the requested persona is still the configured default persona.
 
 > **Breaking change:** the persona-scoped backstory source-management routes (`GET`/`PUT`/`DELETE /api/v1/personas/{name}/backstory/entries`, `POST /api/v1/personas/{name}/backstory/folders`, and `GET /api/v1/personas/{name}/backstory`) have been removed from core. Source-file backstory generation now lives in the optional `coqui-toolkit-backstory` package. `PATCH /api/v1/personas/{name}` above still accepts a `backstory` field that writes `backstory.md` content directly.
 
 #### `GET /api/v1/config/models`
 
-Lists all configured models with resolved metadata. Results are enriched from saved model metadata and Coqui's shared fallback resolver.
+Lists all configured models as CAP model objects, resolved from saved model metadata and Coqui's shared fallback resolver.
 
 **Response `200`**
 
@@ -2197,38 +2227,35 @@ Lists all configured models with resolved metadata. Results are enriched from sa
 {
   "models": [
     {
-      "provider": "openai",
       "id": "openai/gpt-5",
-      "name": "gpt-5",
-      "reasoning": false,
-      "input": ["text"],
-      "contextWindow": 272000,
-      "maxTokens": 8192,
-      "family": "gpt",
-      "toolCalls": true,
-      "vision": false,
-      "thinking": false,
-      "metadataSource": "provider-api"
+      "display_name": "gpt-5",
+      "context_window": 272000,
+      "max_output_tokens": 8192,
+      "tokenizer_hint": "o200k_base",
+      "capabilities": ["tools"]
     },
     {
-      "provider": "anthropic",
       "id": "anthropic/claude-sonnet-4-20250514",
-      "name": "claude-sonnet-4-20250514",
-      "reasoning": true,
-      "input": ["text"],
-      "contextWindow": 200000,
-      "maxTokens": 16000,
-      "family": "claude",
-      "toolCalls": true,
-      "vision": false,
-      "thinking": false,
-      "metadataSource": "provider-api"
+      "display_name": "claude-sonnet-4-20250514",
+      "context_window": 200000,
+      "max_output_tokens": 16000,
+      "tokenizer_hint": "claude",
+      "capabilities": ["tools", "thinking"]
     }
   ],
   "count": 2,
   "primary": "openai/gpt-5"
 }
 ```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | Provider-prefixed model ID |
+| `display_name` | string or `null` | Model name, `null` when blank |
+| `context_window` | int | Context window in tokens |
+| `max_output_tokens` | int or `null` | Output budget, `null` when unknown |
+| `tokenizer_hint` | string | `claude`, `o200k_base`, `cl100k_base`, or `unknown` |
+| `capabilities` | string[] | Any of `tools`, `vision`, `thinking` |
 
 ### Credentials
 
@@ -2274,6 +2301,8 @@ Set or update a credential. The value is stored in the workspace `.env` file and
 | `key` | string | Yes | Must be `UPPER_SNAKE_CASE` (e.g. `MY_API_KEY`) |
 | `value` | string | Yes | The credential value |
 
+A missing `key` or `value` returns `400 missing_field`.
+
 **Response `201`**
 
 ```json
@@ -2310,7 +2339,7 @@ Delete a credential.
 ```json
 {
   "error": "Credential not found",
-  "code": "credential_not_found"
+  "code": "not_found"
 }
 ```
 
@@ -2426,7 +2455,7 @@ The child runs **synchronously** (sync-execute-then-report): the row is recorded
 | Status | Code | Condition |
 |--------|------|-----------|
 | `400` | `missing_field` | `role` or `prompt` is missing/empty |
-| `403` | `forbidden` | The session is not a top-level, full-access orchestrator session |
+| `403` | `forbidden` | The session is not a top-level, full-access orchestrator session (`details.model_role` names its role) |
 | `404` | `session_not_found` | Session does not exist |
 
 #### `GET /api/v1/sessions/{id}/child-runs/{childRunId}`
@@ -2451,7 +2480,7 @@ Because child runs execute **synchronously** (see the spawn endpoint above), the
 1. `started` — `{ "child_run_id": "…" }`
 2. `done` (terminal) — the full `child-run.json` resource, then the stream closes.
 
-A `Last-Event-ID` header (or `?since` / `?since_id` query) is accepted for reconnect symmetry with the other SSE streams, but a child run has no incremental frames to resume past, so the deterministic `started` → `done` replay is the whole stream.
+The handler ignores `Last-Event-ID`, `?since`, and `?since_id`. A child run has no incremental frames to resume past, so every connection gets the same `started` → `done` replay. If the server cannot read the finished row, it sends a terminal `error` frame (`{"error": "The child-run event stream failed", "code": "internal_error"}`) instead of `done`.
 
 **Response `200`** — `Content-Type: text/event-stream`.
 
@@ -2490,6 +2519,23 @@ Runtime information including version, uptime, memory usage, and active workload
   "php_version": "8.4.2",
   "uptime_seconds": 3621,
   "active_sessions": 2,
+  "memory": {
+    "usage_bytes": 52428800,
+    "peak_bytes": 67108864
+  },
+  "runtime": {
+    "workspace_id": "3f2a9c1d8e7b6a50",
+    "database_id": "9b8c7d6e5f4a3b21"
+  },
+  "tasks": {
+    "active": 1,
+    "pending": 0,
+    "last_tick_at": "2026-04-22T21:56:20Z"
+  },
+  "loops": {
+    "last_tick_at": "2026-04-22T21:56:20Z",
+    "last_reconcile_at": "2026-04-22T21:55:00Z"
+  },
   "restart": {
     "required": false,
     "reason": null,
@@ -2500,19 +2546,11 @@ Runtime information including version, uptime, memory usage, and active workload
     "managed_by_launcher": true,
     "pid": 21093,
     "started_at": "2026-04-22T20:59:23Z"
-  },
-  "memory": {
-    "usage_bytes": 52428800,
-    "peak_bytes": 67108864
-  },
-  "tasks": {
-    "active": 1,
-    "pending": 0
   }
 }
 ```
 
-The `tasks` field is only present when the background task manager is enabled.
+`runtime` holds short fingerprints of the workspace and database paths. `tasks`, `loops`, and `restart` appear only when the task manager, loop manager, and launcher lifecycle controller are present.
 
 #### `GET /api/v1/server/instance`
 
@@ -2551,6 +2589,7 @@ Request a launcher-managed API restart. This endpoint is accepted only when the 
 ```json
 {
   "accepted": true,
+  "message": "API restart requested.",
   "restart": {
     "required": true,
     "reason": "API restart requested by operator.",
@@ -2565,7 +2604,7 @@ Request a launcher-managed API restart. This endpoint is accepted only when the 
 }
 ```
 
-When the process is not launcher-managed, the endpoint returns `409 restart_not_supported`.
+When the process is not launcher-managed, the endpoint returns `409 conflict` with the current restart state in `details`. Without a lifecycle controller it returns `409 conflict` with no details.
 
 #### `GET /api/v1/server/stats`
 
@@ -2595,6 +2634,10 @@ The `tables` field validates that all expected database tables exist. If any are
 
 A project is a lightweight named working scope backed by a workspace directory (`projects/<slug>-<id>/`). Projects organize work across sessions, loops, and tasks. Sessions track an `active_project_id`, and loops resolve or auto-create a project for their run.
 
+These routes are registered only when the server has a project store, which a normal boot provides.
+
+A project record has `id`, `title`, `slug`, `description`, `status` (`active`, `completed`, or `archived`), `created_at`, and `updated_at`. Every project response except delete wraps it as `{"project": {...}}`.
+
 #### `GET /api/v1/projects`
 
 List projects, optionally filtered by status.
@@ -2604,7 +2647,26 @@ List projects, optionally filtered by status.
 | Param | Type | Default | Description |
 |-------|------|---------|-------------|
 | `status` | string | `null` | Filter by `active`, `completed`, or `archived` |
-| `limit` | int | `50` | Max projects to return (capped at 200) |
+| `limit` | int | `50` | Max projects to return (1 to 200) |
+
+**Response `200`**
+
+```json
+{
+  "projects": [
+    {
+      "id": "p1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "title": "Career Ops",
+      "slug": "career-ops",
+      "description": "Career workflow system",
+      "status": "active",
+      "created_at": "2026-04-22T20:59:23+00:00",
+      "updated_at": "2026-04-22T20:59:23+00:00"
+    }
+  ],
+  "count": 1
+}
+```
 
 #### `POST /api/v1/projects`
 
@@ -2620,22 +2682,27 @@ Create a new project.
 }
 ```
 
+`title` and `slug` are required (`400 missing_field`). An invalid or duplicate slug returns `400 validation_error`.
+
 **Response `201`**
 
 ```json
 {
   "project": {
-    "id": "proj_123",
+    "id": "p1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
     "title": "Career Ops",
     "slug": "career-ops",
-    "status": "active"
+    "description": "Career workflow system",
+    "status": "active",
+    "created_at": "2026-04-22T20:59:23+00:00",
+    "updated_at": "2026-04-22T20:59:23+00:00"
   }
 }
 ```
 
 #### `GET /api/v1/projects/{idOrSlug}`
 
-Get a project by ID or slug.
+Get a project by ID or slug. Returns `{"project": {...}}`, or `404 not_found`.
 
 #### `PATCH /api/v1/projects/{idOrSlug}`
 
@@ -2645,7 +2712,9 @@ Supported fields:
 
 - `title`
 - `description`
-- `status`
+- `status` (`active`, `completed`, or `archived`)
+
+Any other key returns `400 validation_error` (`Unknown project patch fields: …`). An empty body also returns `400 validation_error`; an empty `title` or `status` returns `400 missing_field`.
 
 **Response `200`**
 
@@ -2655,14 +2724,14 @@ Returns the same detail payload as `GET /api/v1/projects/{idOrSlug}`.
 
 Permanently delete an archived project.
 
-Projects must be archived before deletion. Deletion clears any session `active_project_id` references pointing at that project.
+Projects must be archived before deletion; otherwise the endpoint returns `409 conflict`. Deletion clears any session `active_project_id` references pointing at that project.
 
 **Response `200`**
 
 ```json
 {
   "deleted": true,
-  "id": "proj_123"
+  "id": "p1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
 }
 ```
 
@@ -2715,7 +2784,7 @@ Create a new background task. The task is started immediately if under the concu
 | `persona` | string | No | `null` | Explicit persona for the task session. Must exist under `personas/{name}/soul.md`. If `parent_session_id` is provided, it must match the parent session persona. |
 | `title` | string | No | `null` | Human-readable title for the task |
 | `parent_session_id` | string | No | `null` | Link the task to a parent session (must exist). The task inherits that session's persona when one is set. |
-| `max_iterations` | int | No | `25` | Maximum agent iterations (1–100) |
+| `max_iterations` | int | No | `25` | Maximum agent iterations. Values outside 1–512 are clamped |
 | `project_id` | string | No | `null` | Attach the task to an existing project |
 
 When `parent_session_id` is provided, it must refer to a writable session. Closed or archived parent sessions return `409 session_closed`.
@@ -2756,9 +2825,11 @@ The `status` field is `"running"` if the task started immediately, or `"pending"
 }
 ```
 
+Other errors: `413 payload_too_large` (prompt over 1 MiB), `404 not_found` (unknown `project_id`), `404 session_not_found` / `409 session_closed` (parent session), and `400 validation_error` (unknown persona, a persona that conflicts with the parent session's, or a role the persona disallows).
+
 #### `GET /api/v1/tasks`
 
-List background tasks, optionally filtered by status.
+List background tasks, newest first, optionally filtered by status. Each entry is the stored task row with `metadata` decoded to an object (or `null`).
 
 **Query Parameters**
 
@@ -2773,48 +2844,63 @@ List background tasks, optionally filtered by status.
 {
   "tasks": [
     {
-      "id": "t1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
-      "session_id": "s1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+      "id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+      "session_id": "s1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+      "parent_session_id": null,
+      "pid": 48211,
       "status": "running",
+      "title": "Auth refactor",
       "prompt": "Refactor the authentication module",
       "role": "coder",
-      "title": "Auth refactor",
-      "created_at": "2026-02-16T14:30:00+00:00"
+      "metadata": null,
+      "max_iterations": 25,
+      "created_at": "2026-02-16T14:30:00+00:00",
+      "started_at": "2026-02-16T14:30:01+00:00",
+      "completed_at": null,
+      "cancelled_at": null
     }
   ],
   "count": 1,
   "counts": {
-    "pending": 0,
     "running": 1,
     "completed": 5,
-    "failed": 0,
     "cancelled": 1
   }
 }
 ```
 
+`counts` covers all tasks and lists only statuses that have at least one task.
+
 #### `GET /api/v1/tasks/{id}`
 
-Get detailed information about a specific task, including live process status.
+Get the full stored task row, plus live process status.
 
 **Response `200`**
 
 ```json
 {
-  "id": "t1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
-  "session_id": "s1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6",
+  "id": "t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+  "session_id": "s1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6",
+  "parent_session_id": null,
+  "pid": 48211,
   "status": "running",
+  "title": "Auth refactor",
   "prompt": "Refactor the authentication module",
   "role": "coder",
-  "title": "Auth refactor",
+  "metadata": null,
+  "result": null,
+  "error": null,
+  "max_iterations": 25,
   "project_id": "p1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
-  "process_alive": true,
   "created_at": "2026-02-16T14:30:00+00:00",
-  "completed_at": null
+  "started_at": "2026-02-16T14:30:01+00:00",
+  "completed_at": null,
+  "cancelled_at": null,
+  "process_alive": true
 }
 ```
 
-The `process_alive` field indicates whether the task's child process is still running.
+The row also carries internal columns such as `tool_name`, `tool_arguments`, `schedule_id`, and `max_execution_seconds` (trimmed here). `process_alive` indicates whether the task's child process is still running.
 
 **Response `404`**
 
@@ -2827,37 +2913,39 @@ The `process_alive` field indicates whether the task's child process is still ru
 
 #### `GET /api/v1/tasks/{id}/events`
 
-Stream task lifecycle events via Server-Sent Events. The stream uses long-polling (1-second interval) and closes automatically when the task reaches a terminal state (`completed`, `failed`, or `cancelled`).
+Stream task events via Server-Sent Events. The server sends stored events first, then polls every second, and closes the stream when the task reaches a terminal state (`completed`, `failed`, or `cancelled`).
 
-**Query Parameters**
-
-| Param | Type | Default | Description |
-|-------|------|---------|-------------|
-| `since_id` | int | `null` | Resume from a specific event ID (for fault tolerance) |
+Stored events carry an `id:` cursor (a zero-padded event number). To resume, send the last cursor as `Last-Event-ID`, or as `?since=` (`?since_id=` is a legacy alias); the header wins. The opening `connected` frame and the closing `done {status}` frame have no `id`.
 
 **Response `200`** (SSE stream)
 
 ```
 event: connected
-data: {"task_id":"t1a2b3c4d5e6f7g8h9i0j1k2l3m4n5o6"}
+data: {"task_id":"t1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6"}
 
-id: 1
+id: 00000000000000000001
 event: iteration
 data: {"number":1}
 
-id: 2
+id: 00000000000000000002
 event: tool_call
-data: {"tool":"read_file","args":{"path":"src/Auth.php"}}
+data: {"id":"call_abc","tool":"read_file","arguments":{"path":"src/Auth.php"}}
 
-id: 3
+id: 00000000000000000003
 event: tool_result
-data: {"tool":"read_file","success":true}
+data: {"content":"<?php ...","success":true}
+
+id: 00000000000000000004
+event: done
+data: {"content":"Refactor complete."}
 
 event: done
 data: {"status":"completed"}
 ```
 
-The stream supports resumption — if the client disconnects and reconnects with `?since_id=3`, only events after ID 3 are sent.
+Agent events are `agent_start` `{}`, `iteration` `{number}`, `reasoning` `{content}`, `text_delta` `{content}`, `tool_call` `{id, tool, arguments}`, `tool_result` `{content, success}` (content cut to 2,000 characters), `done` `{content}`, `error` `{message}`, `cancelled` `{message: "Task cancelled"}`, `child_start`, and `child_end`. The task manager adds lifecycle events such as `completed`, `failed`, `cancel_requested`, and `budget_exhausted`.
+
+The agent's own `done {content}` frame arrives before the stream's terminal `done {status}` frame, so check for `status` to detect the end. If the server fails to read events, it sends a terminal `error` frame (`{"error": "The task event stream failed", "code": "internal_error"}`) and closes.
 
 **Response `404`**
 
@@ -2883,6 +2971,8 @@ Inject user input into a running task's conversation. The input is queued and co
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `content` | string | Yes | The input text to inject (cannot be empty, max 1 MiB) |
+
+An empty `content` returns `400 missing_field`; more than 1 MiB returns `413 payload_too_large`.
 
 **Response `201`**
 
@@ -2945,9 +3035,24 @@ Tasks exceeding the concurrency limit are queued as `pending` and started automa
 
 ### Artifacts
 
-Artifacts are versioned content objects scoped to a session. They support a lifecycle (`draft` → `review` → `final`) and are used for structured planning, code generation, and handoff between roles.
+Artifacts are versioned content objects scoped to a session. They are used for structured planning, code generation, and handoff between roles. Content lives in a workspace file; the row tracks a `version` counter.
 
-Session-scoped artifact creation and mutation are available through the HTTP API. Closed or archived sessions still reject artifact writes with `409 session_closed`.
+Session-scoped artifact creation and mutation are available through the HTTP API. Closed sessions reject artifact writes with `409 session_closed`.
+
+An artifact object is the stored row with `metadata` decoded to an object (or `null`):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id`, `session_id` | string | Artifact and session IDs |
+| `turn_id` | string or `null` | Turn that created it, if any |
+| `title`, `type` | string | Title and category |
+| `content` | string | Current content (empty in list rows) |
+| `language`, `filepath` | string or `null` | Format hint and file path |
+| `version` | int | Bumped on each content change |
+| `metadata` | object or `null` | Includes `tags` and `summary` when set |
+| `project_id` | string or `null` | Linked project |
+| `path`, `content_hash`, `created_by` | string or `null` | Storage and provenance columns |
+| `created_at`, `updated_at` | string | Timestamps |
 
 #### `POST /api/v1/sessions/{id}/artifacts`
 
@@ -2960,9 +3065,8 @@ Create a new artifact in a session.
   "title": "Database migration plan",
   "content": "## Steps\n1. ...",
   "type": "plan",
-  "stage": "draft",
   "language": "markdown",
-  "project_id": "proj_123",
+  "project_id": "p1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
   "tags": ["database", "migration"],
   "summary": "Initial migration rollout plan"
 }
@@ -2972,54 +3076,60 @@ Create a new artifact in a session.
 |-------|------|----------|---------|-------------|
 | `title` | string | Yes | — | Artifact title |
 | `content` | string | Yes | — | Initial artifact content |
-| `type` | string | No | `"code"` | Artifact category |
-| `stage` | string | No | `"draft"` | `draft`, `review`, or `final` |
+| `type` | string | No | `"document"` | Artifact category |
 | `language` | string | No | `null` | Optional language or format hint |
-| `filepath` | string | No | `null` | Optional workspace path |
 | `metadata` | object | No | `{}` | Base metadata object |
-| `tags` | array | No | — | Convenience shorthand for `metadata.tags` |
+| `tags` | string[] | No | — | Convenience shorthand for `metadata.tags` |
 | `summary` | string | No | — | Convenience shorthand for `metadata.summary` |
 | `project_id` | string | No | `null` | Link the artifact to a project |
-| `persistent` | boolean | No | `false` | Keep the artifact outside normal session cleanup |
+
+Other keys are ignored. A missing `title` or a missing or non-string `content` returns `400 missing_field`. Bad `metadata` or `tags` returns `400 validation_error`; an unknown `project_id` returns `404 not_found`.
 
 **Response `201`**
 
-Returns the full current artifact object.
+Returns the artifact object.
 
 #### `GET /api/v1/sessions/{id}/artifacts`
 
-List artifacts for a session with optional filters.
+List artifacts for a session, most recently updated first.
 
 **Query Parameters**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `type` | string | Filter by artifact type (e.g. `code`, `plan`, `document`) |
-| `stage` | string | Filter by lifecycle stage (e.g. `draft`, `review`, `final`) |
+| `limit` | int | Page size (default 50, capped at 100) |
+| `cursor` | string | `next_cursor` from the previous page |
 
 **Response `200`**
 
 ```json
 {
-  "artifacts": [
+  "data": [
     {
-      "id": "art_1a2b3c4d",
+      "id": "c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9",
       "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+      "turn_id": null,
       "title": "Database migration plan",
       "type": "plan",
-      "stage": "draft",
-      "language": null,
-      "filepath": null,
-      "metadata": null,
+      "content": "",
+      "language": "markdown",
+      "filepath": "artifacts/plan/database-migration-plan-c4d5e6f7.md",
       "version": 1,
-      "created_by": "plan",
+      "metadata": { "tags": ["database", "migration"], "summary": "Initial migration rollout plan" },
+      "project_id": null,
+      "path": "artifacts/plan/database-migration-plan-c4d5e6f7.md",
+      "content_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "created_by": null,
       "created_at": "2026-02-16T14:30:00Z",
       "updated_at": "2026-02-16T14:35:00Z"
     }
   ],
-  "count": 1
+  "next_cursor": null
 }
 ```
+
+List rows carry the stored `content` column, which is empty because content lives in the file at `path`. `GET` on a single artifact reads the file content.
 
 #### `GET /api/v1/sessions/{id}/artifacts/{artifactId}`
 
@@ -3027,7 +3137,7 @@ Get a specific artifact with its current content.
 
 **Response `200`**
 
-Returns the full artifact object including content.
+Returns the artifact object.
 
 **Response `404`**
 
@@ -3040,9 +3150,11 @@ Returns the full artifact object including content.
 
 #### `PATCH /api/v1/sessions/{id}/artifacts/{artifactId}`
 
-Patch artifact metadata, stage, links, or content.
+Patch an artifact's title, content, metadata, or project link.
 
-If `content` is included, the artifact's content is replaced and its `version` counter is bumped (for filesystem-backed artifacts the canonical file is rewritten). Without `content`, only metadata changes.
+If `content` is included, the artifact's content is replaced and its `version` counter is bumped (the canonical file is rewritten). Without `content`, only metadata changes.
+
+Allowed keys are `title`, `content`, `metadata`, `tags`, `summary`, and `project_id`. Any other key returns `400 validation_error` (`Unknown artifact patch fields: …`); an empty body also returns `400 validation_error`.
 
 **Request Body**
 
@@ -3050,8 +3162,6 @@ If `content` is included, the artifact's content is replaced and its `version` c
 {
   "title": "Database migration plan v2",
   "content": "## Updated Steps\n1. ...",
-  "change_summary": "Added rollback notes",
-  "stage": "review",
   "tags": ["database", "migration", "rollback"],
   "summary": "Expanded rollout plan"
 }
@@ -3059,7 +3169,7 @@ If `content` is included, the artifact's content is replaced and its `version` c
 
 **Response `200`**
 
-Returns the full current artifact object.
+Returns the artifact object.
 
 #### `DELETE /api/v1/sessions/{id}/artifacts/{artifactId}`
 
@@ -3070,7 +3180,7 @@ Delete an artifact (and its canonical file, if filesystem-backed).
 ```json
 {
   "deleted": true,
-  "id": "art_1a2b3c4d"
+  "id": "c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9"
 }
 ```
 
@@ -3143,6 +3253,8 @@ Answering a `block`-mode loop question reopens the blocked loop stage (the escal
 | `409` | `conflict` | Question already answered (no longer pending). |
 | `422` | `question_invalid_answer` | Answer is not valid for this question (fails `QuestionResponse::isValidFor`). |
 
+The `request.format` is `single_select`, `multi_select`, or `free_text`. A `409 conflict` (`Question could not be answered`) is also returned if the answer cannot be recorded, for example when it was answered concurrently.
+
 #### `POST /api/v1/sessions/{id}/turns/{turnId}/answer`
 
 Answer the pending question raised by an interactive turn — the **Core answer path** a client reaches after receiving a `question` SSE event. The event's `data.question_id` correlates the frame to the pending question; the client answers by posting the answer body to the turn. This route is CORE (never behind the optional `questions` profile), so answering a turn's blocking question never requires that capability.
@@ -3178,7 +3290,7 @@ Schedules enable autonomous, timer-driven execution via cron-style expressions. 
 
 Schedule evaluation only happens inside the API server event loop. If the API server is not running, schedules remain persisted but no due work is dispatched.
 
-Filesystem-backed schedules synced from `workspace/schedules/*.json` remain read-only from mutation endpoints. When a schedule comes from a JSON file, update, delete, enable, disable, and trigger requests return `409 conflict` with the source path.
+Filesystem-backed schedules synced from `workspace/schedules/*.json` remain read-only from mutation endpoints. When a schedule comes from a JSON file, update, delete, enable, disable, and trigger requests return `409 conflict` with `details.source_path`. An unknown schedule ID returns `404 not_found`.
 
 #### `POST /api/v1/schedules`
 
@@ -3189,7 +3301,7 @@ The request body is the strict CAP authoring shape: `name`, `cron`, `persona_id`
 - `{"kind": "turn", "prompt": "..."}` — dispatch a one-shot turn each tick.
 - `{"kind": "loop", "definition_name": "research"}` — dispatch a loop definition each tick.
 
-A `loop` action without `definition_name`, a `turn` action without `prompt`, or an unknown `kind` is rejected `422 validation_error`.
+A `loop` action without `definition_name`, a `turn` action without `prompt`, or an unknown `kind` is rejected `422 validation_error`. A duplicate `name` returns `409 conflict`. An invalid `name` or `cron`, an empty `persona_id`, or a non-object `action` returns `400 validation_error`.
 
 **Request Body**
 
@@ -3231,14 +3343,16 @@ List all schedules with optional filters.
 |-----------|------|-------------|
 | `enabled` | `0` or `1` | Filter by enabled/disabled status |
 | `created_by` | string | Filter by creator (e.g. `"agent"`, `"api"`) |
+| `limit` | int | Page size (default 50, capped at 100) |
+| `cursor` | string | `next_cursor` from the previous page |
 
 **Response `200`**
 
-Each item is a ScheduledTask object. Results are cursor-paginated (`items` / `next_cursor`).
+Each item is a ScheduledTask object, sorted by `next_run_at` (unscheduled last). Results are cursor-paginated (`data` / `next_cursor`). `stats` covers all schedules.
 
 ```json
 {
-  "items": [
+  "data": [
     {
       "id": "a1b2c3d4",
       "name": "daily-review",
@@ -3272,6 +3386,8 @@ List enabled schedules that are due within a bounded window.
 |-----------|------|-------------|
 | `hours` | integer | Look-ahead window in hours. Defaults to `24`, max `720`. |
 
+Returns at most 20 schedules, soonest first. These are stored rows, not ScheduledTask objects. `hours` below 1 returns `400 validation_error`.
+
 **Response `200`**
 
 ```json
@@ -3280,8 +3396,11 @@ List enabled schedules that are due within a bounded window.
     {
       "id": "a1b2c3d4",
       "name": "daily-review",
+      "description": null,
+      "cron": "0 9 * * 1-5",
+      "role": "orchestrator",
       "next_run_at": "2026-02-17T09:00:00Z",
-      "enabled": 1
+      "last_status": "completed"
     }
   ],
   "count": 1,
@@ -3308,13 +3427,13 @@ Return aggregate schedule counts without fetching the full schedule list.
 
 Get a schedule by ID.
 
-**Response `200`** — full schedule object.
+**Response `200`** — the ScheduledTask object.
 
-**Response `404`** — schedule not found.
+**Response `404`** — `not_found`, schedule not found.
 
 #### `GET /api/v1/schedules/{id}/runs`
 
-List recent background task runs triggered by a schedule.
+List recent background task runs triggered by a schedule. `schedule` is the full stored schedule row (`description`, `action_kind`, `prompt`, `definition_name`, `role`, `max_iterations`, `enabled`, `created_by`, `timezone`, `run_count`, `failure_count`, `max_failures`, `metadata`, `source`, `source_path`, and so on), not a ScheduledTask object; it is trimmed below. Each run is a task row with `metadata` decoded. A `limit` below 1 returns `400 validation_error`.
 
 **Query Parameters**
 
@@ -3336,6 +3455,7 @@ List recent background task runs triggered by a schedule.
       "session_id": "sess_123",
       "status": "completed",
       "title": "Weekday review",
+      "prompt": "Review recent changes.",
       "result": "Review complete",
       "error": null,
       "metadata": {
@@ -3389,17 +3509,17 @@ Delete a mutable schedule.
 
 Enable a mutable schedule and recompute its next run time.
 
-**Response `200`** — updated schedule object.
+**Response `200`** — `{"schedule": {...}}` holding the full stored schedule row (not a ScheduledTask object; `enabled` is `1`).
 
 #### `POST /api/v1/schedules/{id}/disable`
 
 Disable a mutable schedule.
 
-**Response `200`** — updated schedule object.
+**Response `200`** — `{"schedule": {...}}` holding the full stored schedule row.
 
 #### `POST /api/v1/schedules/{id}/trigger`
 
-Force a mutable schedule to run on the next scheduler tick.
+Force a mutable schedule to run on the next scheduler tick. `schedule` is the full stored schedule row (trimmed below).
 
 **Response `200`**
 
@@ -3422,6 +3542,10 @@ Loops are fully automated, multi-iteration workflows that string together existi
 
 Loop stage advancement only happens while the API server is running. `LoopManager` advances stages asynchronously and spawns the background tasks that execute them.
 
+The loop routes exist only when the server has a loop store and loop discovery, which a normal boot provides. `POST /loops`, `PATCH`/`DELETE /loops/{id}`, and the pause, resume, stop, skip-stage, and retry actions also need the loop executor, which starts only when a project store is present too.
+
+A loop object is the stored `loops` row: `id`, `definition_name`, `persona_id`, `session_id`, `goal`, `status`, `current_iteration`, `current_stage`, `max_iterations`, `deadline`, `termination_criteria`, `configuration` (JSON string), `origin` (`conversation` or `headless`), `started_at`, `completed_at`, `last_activity_at`, `rework_attempts`, `dispatch_state`, `last_dispatch_error`, and `metadata`, plus a derived `escalation` (the `metadata.escalation` object or `null`). There is no `project_id`, `created_at`, or `updated_at` column.
+
 #### `POST /api/v1/loops`
 
 Create and start a loop.
@@ -3438,7 +3562,8 @@ When `session_id` is provided, it must refer to a writable session. Closed or ar
 {
   "definition": "harness",
   "goal": "Implement loop lifecycle endpoints",
-  "session_id": "sess_123",
+  "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+  "project_slug": "career-ops",
   "parameters": {
     "subject": "loop lifecycle API"
   },
@@ -3446,31 +3571,56 @@ When `session_id` is provided, it must refer to a writable session. Closed or ar
 }
 ```
 
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `definition` | string | Yes | Loop definition name |
+| `goal` | string | Yes | What the loop should achieve |
+| `session_id` | string | No | Conversation session to attach to |
+| `project_id` / `project_slug` | string | No | Pin the loop to a project; send at most one |
+| `parameters` | object | No | Definition parameters; values must be scalars |
+| `max_iterations` | int | No | Override the definition's iteration cap (at least 1) |
+
+**Errors**
+
+- `400 missing_field` — `definition` or `goal` is missing.
+- `404 not_found` — unknown definition or project.
+- `400 validation_error` — both `project_id` and `project_slug`, non-object `parameters`, a non-scalar parameter value, or `max_iterations` below 1.
+- `422 validation_error` with `details.capability: "artifacts"` — the definition requires durable artifacts but the session persona has the artifacts capability disabled.
+- `404 session_not_found` / `409 session_closed` — bad `session_id`.
+
 **Response `201`**
+
+The normalized loop state (the same shape as `GET /api/v1/loops/{id}`):
 
 ```json
 {
   "loop": {
     "id": "abc123",
     "definition_name": "harness",
+    "persona_id": null,
+    "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
     "goal": "Implement loop lifecycle endpoints",
-    "session_id": "sess_123",
-    "project_id": "proj_123",
     "status": "running",
     "current_iteration": 1,
     "current_stage": 0,
     "max_iterations": 3,
+    "origin": "conversation",
+    "dispatch_state": "pending",
     "metadata": {
       "dispatch": {
         "status": "pending"
       }
-    }
+    },
+    "escalation": null
   },
   "iteration": {
     "id": "iter123",
     "loop_id": "abc123",
     "iteration_number": 1,
-    "status": "running"
+    "status": "running",
+    "outcome_summary": null,
+    "started_at": "2026-02-16T14:00:00Z",
+    "completed_at": null
   },
   "stages": [
     {
@@ -3478,11 +3628,20 @@ When `session_id` is provided, it must refer to a writable session. Closed or ar
       "iteration_id": "iter123",
       "stage_index": 0,
       "role": "plan",
-      "status": "pending"
+      "task_id": null,
+      "artifact_id": null,
+      "metadata": null,
+      "status": "pending",
+      "result_summary": null,
+      "started_at": null,
+      "completed_at": null,
+      "verdict": null
     }
   ]
 }
 ```
+
+(The loop object is trimmed; see the field list above.)
 
 #### `GET /api/v1/loops`
 
@@ -3495,7 +3654,7 @@ List all loops with optional status filter.
 | `status` | string | Filter by status: `running`, `paused`, `completed`, `failed`, `cancelled` |
 | `headless` | boolean | Filter by origin: `true`/`1` returns only headless loops, `false`/`0` only conversation loops |
 
-Each returned loop carries a derived `headless` boolean (`true` when the loop was started with no conversation session).
+Loops are sorted by `started_at`, newest first. Each entry is the raw loop row (`metadata` and `configuration` stay JSON strings) plus a derived `headless` boolean and the decoded `escalation`. `active` counts running loops.
 
 **Response `200`**
 
@@ -3504,20 +3663,32 @@ Each returned loop carries a derived `headless` boolean (`true` when the loop wa
   "loops": [
     {
       "id": "abc123",
-      "definition": "harness",
+      "definition_name": "harness",
+      "persona_id": null,
+      "session_id": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
       "goal": "Implement a new caching layer",
       "status": "running",
       "current_iteration": 2,
       "current_stage": 1,
+      "max_iterations": 4,
+      "origin": "conversation",
+      "started_at": "2026-02-16T14:00:00Z",
+      "completed_at": null,
+      "last_activity_at": "2026-02-16T14:30:00Z",
+      "rework_attempts": 0,
+      "dispatch_state": "running",
+      "last_dispatch_error": null,
+      "metadata": "{\"dispatch\":{\"status\":\"running\"}}",
       "headless": false,
-      "created_at": "2026-02-16T14:00:00Z",
-      "updated_at": "2026-02-16T14:30:00Z"
+      "escalation": null
     }
   ],
   "count": 1,
   "active": 1
 }
 ```
+
+(Trimmed: rows also carry `deadline`, `termination_criteria`, and `configuration`.)
 
 #### `GET /api/v1/loops/active/count`
 
@@ -3533,15 +3704,16 @@ Return the number of currently running loops.
 
 #### `GET /api/v1/loops/definitions`
 
-List available loop definitions.
+List available loop definitions, sorted by name and paged with `limit` (default 50, capped at 100) and `cursor`.
 
 **Response `200`**
 
 ```json
 {
-  "definitions": [
+  "data": [
     {
       "name": "harness",
+      "version": 1,
       "builtin": true,
       "description": "Generator-evaluator pattern",
       "parameters": [
@@ -3572,7 +3744,7 @@ List available loop definitions.
       }
     }
   ],
-  "count": 1
+  "next_cursor": null
 }
 ```
 
@@ -3656,7 +3828,7 @@ workspace; it re-seeds from `config/loops/` on the next boot.
 
 #### `GET /api/v1/loops/{id}/history`
 
-Get the full iteration timeline for a loop, including stage-level results.
+Get the full iteration timeline for a loop, including stage-level results. `loop` is the normalized loop object; each history entry is the stored iteration row plus `duration_seconds`, `stage_count`, `completed_stage_count`, and its stage rows (trimmed below).
 
 **Response `200`**
 
@@ -3729,8 +3901,10 @@ Return aggregate counts and timing summaries for a loop.
     "average_iteration_seconds": 120,
     "iteration_timings": [
       {
-        "iteration_number": 1,
-        "duration_seconds": 120
+        "iteration": 1,
+        "duration_seconds": 120.0,
+        "stage_count": 2,
+        "completed_stages": 1
       }
     ]
   }
@@ -3741,13 +3915,9 @@ Return aggregate counts and timing summaries for a loop.
 
 #### `GET /api/v1/loops/{id}/live`
 
-Return a rich, poll-friendly snapshot of an in-flight loop: where it is, what
-it is running right now, how much it has consumed, a per-stage breakdown, and a
-newest-first feed of recent activity. This is a read-model composed from
-existing loop, task, turn, and event data — it makes no changes to the loop.
+Return a CAP `loop-live.json` snapshot of a loop: its status, position, budget, and the stages of the current iteration. It is a pure read.
 
-Intended for dashboards and status pollers. It is poll-based; clients refresh on
-an interval. For push-based updates, pair it with the
+Intended for dashboards and status pollers. Pair it with the
 [`GET /api/v1/loops/{id}/events`](#get-apiv1loopsidevents) SSE stream below and
 refetch this snapshot on each nudge.
 
@@ -3755,83 +3925,34 @@ refetch this snapshot on each nudge.
 
 ```json
 {
-  "loop": {
-    "id": "abc123",
-    "definition_name": "harness",
-    "goal": "Implement a new caching layer",
-    "status": "running",
-    "project_id": null,
-    "work_scope_session_id": null,
-    "started_at": "2026-07-11T10:00:00Z",
-    "last_activity_at": "2026-07-11T10:03:00Z",
-    "completed_at": null,
-    "deadline": "2026-07-11T10:10:00Z"
-  },
-  "position": {
-    "current_iteration": 1,
-    "max_iterations": 4,
-    "current_stage_index": 1,
-    "current_stage_role": "reviewer",
-    "stages_per_iteration": 2
-  },
-  "current_stage": {
-    "stage_id": "stage789",
-    "iteration_number": 1,
-    "stage_index": 1,
-    "role": "reviewer",
-    "model": "claude-sonnet-5",
-    "status": "running",
-    "task_id": "task456",
-    "session_id": "sess456",
-    "started_at": "2026-07-11T10:02:30Z",
-    "last_heartbeat_at": "2026-07-11T10:03:00Z",
-    "latest_activity": {
-      "type": "tool_call",
-      "summary": "Called read",
-      "timestamp": "2026-07-11T10:03:00Z"
-    }
-  },
+  "loop_id": "abc123",
+  "status": "running",
+  "current_iteration": 1,
+  "current_stage": 1,
   "budget": {
-    "tokens": { "prompt": 100, "completion": 50, "total": 150 },
-    "iterations": { "used": 1, "max": 4 },
-    "time": {
-      "elapsed_seconds": 180,
-      "deadline": "2026-07-11T10:10:00Z",
-      "remaining_seconds": 420
-    }
+    "tokens_used": 0,
+    "iterations_used": 1,
+    "max_iterations": 4,
+    "elapsed_ms": 0
   },
   "stages": [
     {
-      "iteration_number": 1,
       "stage_index": 0,
       "role": "plan",
-      "model": "claude-sonnet-5",
-      "status": "completed",
-      "tokens": { "prompt": 100, "completion": 50, "total": 150 },
-      "duration_ms": 1200,
-      "tools_used": ["grep", "read"],
-      "result_summary": "planned",
-      "started_at": "2026-07-11T10:00:05Z",
-      "completed_at": "2026-07-11T10:02:25Z",
-      "task_id": "task123"
-    }
-  ],
-  "recent_events": [
+      "status": "done",
+      "result_summary": "planned"
+    },
     {
-      "timestamp": "2026-07-11T10:03:00Z",
-      "stage_id": "stage789",
+      "stage_index": 1,
       "role": "reviewer",
-      "type": "tool_call",
-      "summary": "Called read"
+      "status": "running",
+      "result_summary": null
     }
   ]
 }
 ```
 
-`current_stage` is `null` when no stage is currently running. Fields that have
-no data yet are `null` (e.g. `model` and zeroed `tokens` for a stage whose first
-turn has not completed). `time.remaining_seconds` is `null` when the loop has no
-deadline.
+Statuses use the CAP vocabulary. A loop in `needs_rework` reads `blocked`. Stage `completed` reads `done`, `failed` reads `blocked`, and `needs_rework` reads `needs_context`. `budget.tokens_used` and `budget.elapsed_ms` are currently always `0`; `iterations_used` equals `current_iteration`.
 
 **Response `404`** — loop not found.
 
@@ -3844,15 +3965,15 @@ Server-Sent Events stream of lightweight nudges for a running loop, so a client 
 | Event | Fires when | `data` |
 |---|---|---|
 | `connected` | on open | `{"loop_id": "<id>"}` |
-| `stage_changed` | iteration/stage advanced, or lifecycle status changed (incl. pause/resume) | `{"iteration": N, "stage_index": N, "status": "<status>"}` |
+| `stage_changed` | on open, and whenever iteration, stage, or status changes (incl. pause/resume) | `{"iteration": N, "stage_index": N, "status": "<status>"}` |
 | `activity` | new task events, position unchanged (coalesced to one per tick) | `{"cursor": <max_event_id>}` |
-| `done` | loop reached `completed`/`failed`/`cancelled` — stream then closes | `{"status": "<status>"}` |
+| `done` | loop is `completed`/`failed`/`cancelled` (sent at once if it already is) — stream then closes | `{"status": "<status>"}` |
 
-Each frame carries an SSE `id:` (the activity cursor) so reconnecting clients resume via `Last-Event-ID`; a reconnect re-syncs by refetching `/live`. `role`/`model`/budget are intentionally not in the payload — read them from `/live`.
+Each frame's `id:` is the loop's latest task-event number, zero-padded (`0` when there is none). The handler ignores `Last-Event-ID`, `?since`, and `?since_id`: a reconnect starts again with `connected` and a fresh `stage_changed` (or `done`), so re-sync by refetching `/live`. If the server fails to read the loop, the stream closes without an `error` frame. `role`/`model`/budget are intentionally not in the payload — read them from `/live`.
 
 #### `GET /api/v1/loops/{id}`
 
-Get detailed loop status including current iteration and stage information. The loop object carries `origin` (`headless` or `conversation`).
+Get detailed loop status: the loop object (with `metadata` decoded to an object and `configuration` left as a JSON string), its latest iteration row (or `null`), and that iteration's stage rows (`metadata` and `verdict` decoded).
 
 **Response `200`**
 
@@ -3871,7 +3992,8 @@ Get detailed loop status including current iteration and stage information. The 
       "dispatch": {
         "status": "running"
       }
-    }
+    },
+    "escalation": null
   },
   "iteration": {
     "id": "iter456",
@@ -3929,6 +4051,8 @@ Supported fields:
 **Response `200`**
 
 Returns the same normalized loop state payload as `GET /api/v1/loops/{id}`.
+
+Any other key returns `400 validation_error` (`Unknown loop patch fields: …`); an empty body also returns `400 validation_error`.
 
 **Response `409`**
 
@@ -4041,37 +4165,49 @@ List all iterations for a loop.
 
 #### `GET /api/v1/loops/{id}/iterations/{iterationId}`
 
-Get a specific iteration with all its stage details.
+Get a specific iteration with all its stage rows. Stage `metadata` and `verdict` are decoded; there is no stage `output` field (`result_summary` holds the short result, and the full work lives in the stage's task and artifact).
 
 **Response `200`**
 
 ```json
 {
-  "id": "iter123",
-  "loop_id": "abc123",
-  "iteration_number": 1,
-  "status": "completed",
+  "iteration": {
+    "id": "iter123",
+    "loop_id": "abc123",
+    "iteration_number": 1,
+    "status": "completed",
+    "outcome_summary": "Plan approved",
+    "started_at": "2026-02-16T14:00:00Z",
+    "completed_at": "2026-02-16T14:15:00Z"
+  },
   "stages": [
     {
       "id": "stage123",
+      "iteration_id": "iter123",
       "stage_index": 0,
       "role": "plan",
+      "task_id": "task456",
+      "artifact_id": null,
+      "metadata": null,
       "status": "completed",
-      "output": "## Implementation Plan\n1. ...",
+      "result_summary": "planned",
       "started_at": "2026-02-16T14:00:00Z",
-      "completed_at": "2026-02-16T14:05:00Z"
+      "completed_at": "2026-02-16T14:05:00Z",
+      "verdict": null
     }
-  ],
-  "started_at": "2026-02-16T14:00:00Z",
-  "completed_at": "2026-02-16T14:15:00Z"
+  ]
 }
 ```
+
+**Response `404`** — `not_found`, the iteration does not exist or belongs to another loop.
 
 #### `POST /api/v1/loops/{id}/iterations/{iterationId}/retry`
 
 Reset the latest failed or needs-rework iteration back to a runnable state.
 
-This clears the iteration's stage execution records, restores the loop to `running`, and leaves dispatch metadata in a pending state so the loop manager can resume from stage `0` on the next tick.
+This clears the iteration's stage execution records, restores the loop to `running`, resets `rework_attempts`, and leaves dispatch metadata in a pending state so the loop manager can resume from stage `0` on the next tick.
+
+An optional body `{"note": "..."}` is stored as `metadata.pending_guidance` for the next attempt. The loop may be in any state except `running` (for example `blocked`, `paused`, `cancelled`, or `failed`).
 
 **Response `200`**
 
@@ -4084,6 +4220,8 @@ Returned when:
 - the target iteration is not the latest iteration
 - the loop is still `running`
 - the iteration is not in `failed` or `needs_rework`
+
+An unknown loop or iteration returns `404 not_found`.
 
 ### Audit Log
 
@@ -4186,7 +4324,7 @@ Requests that violate these guards return `403 Forbidden`.
 
 #### `GET /api/v1/toolkits`
 
-List all registered toolkit packages and individual tools with their current visibility.
+List all registered toolkit packages and individual tools with their current visibility. Pass `?persona={name}` to compute token counts with that persona's policy applied.
 
 **Response `200`**
 
@@ -4219,10 +4357,11 @@ List all registered toolkit packages and individual tools with their current vis
     },
     {
       "name": "php_execute",
-      "visibility": "enabled",
-      "protected": null
+      "visibility": "enabled"
     }
   ],
+  "persona": null,
+  "persona_policy": null,
   "prompt_tokens": 4250,
   "tool_tokens": 1830,
   "total_tokens": 6080
@@ -4236,7 +4375,7 @@ List all registered toolkit packages and individual tools with their current vis
 | `tool_tokens` | int | Estimated token count for all tool schemas (standalone + toolkit) |
 | `total_tokens` | int | Sum of `prompt_tokens` and `tool_tokens` |
 
-The `protected` field is `"always_enabled"`, `"cannot_disable"`, or `null`.
+The `protected` field is `"always_enabled"` or `"cannot_disable"`, and is omitted for unprotected tools. `tools` lists only tools that have a stored visibility entry. `persona` echoes the query and `persona_policy` summarizes that persona's policy (or `null`).
 
 ---
 
@@ -4266,16 +4405,19 @@ Set the visibility of a package or an individual tool.
 {
   "target": "package",
   "name": "acme/vision-toolkit",
-  "visibility": "stub"
+  "visibility": "stub",
+  "note": "Restart the Coqui server to apply visibility changes."
 }
 ```
 
-**Response `400`** — missing or invalid fields:
+The change is saved at once but applies after a server restart.
+
+**Response `400`** — a non-object body or a missing field returns `missing_field`; an unknown `visibility` or `target` returns `invalid_format`:
 
 ```json
 {
-  "error": "Missing required fields: target, name, visibility",
-  "code": "bad_request"
+  "error": "Required fields: \"target\" (package|tool), \"name\", \"visibility\" (enabled|stub|disabled).",
+  "code": "missing_field"
 }
 ```
 
@@ -4439,6 +4581,7 @@ Return the fully constructed system prompt that the agent would receive on its n
 ```json
 {
   "persona": "caelum",
+  "session_id": null,
   "role": "orchestrator",
   "resolved_model": "ollama/qwen3:latest",
   "prompt": "You are Coqui, an autonomous AI agent...\n\n## Available Tools\n...",
@@ -4514,6 +4657,7 @@ When `session_id` is omitted, prompt inspection renders the static role/persona/
 | Field | Type | Description |
 |-------|------|-------------|
 | `persona` | string\|null | Explicit persona scope used to render the prompt preview |
+| `session_id` | string\|null | Session used for session-aware sections, echoed from the query |
 | `role` | string | Effective role used to render the prompt preview |
 | `resolved_model` | string\|null | Exact resolved model string for the requested `role` + `persona` scope |
 | `prompt` | string | Full rendered system prompt text |
@@ -4525,6 +4669,9 @@ When `session_id` is omitted, prompt inspection renders the static role/persona/
 | `toolkit_breakdown` | array | Per-toolkit token breakdown with guidelines and tool schema counts |
 | `budget` | object | Full prompt budget snapshot, including prompt sections and loading decisions |
 | `prompt_sources` | object | File, folder, and synthetic-source breakdown for prompt token usage |
+| `persona_policy` | object\|null | Summary of the persona's policy, when a persona applies |
+
+The example omits `budget` and `persona_policy`. A failure to build the preview returns `500 internal_error`.
 
 #### `GET /api/v1/server/budget`
 
@@ -4643,7 +4790,7 @@ Configure via `openclaw.json`:
 }
 ```
 
-**Response headers** (on all requests):
+**Response headers** (on every counted request):
 
 | Header | Description |
 |--------|-------------|
@@ -4654,12 +4801,13 @@ Configure via `openclaw.json`:
 
 ```json
 {
-  "error": "Rate limit exceeded. Try again later.",
-  "code": "rate_limited"
+  "error": "Too many requests. Please try again later.",
+  "code": "rate_limited",
+  "details": { "retry_after": 2 }
 }
 ```
 
-The response includes a `Retry-After` header with the number of seconds to wait.
+The response includes a `Retry-After` header (and `details.retry_after`) with the number of seconds to wait: the window divided by the request limit, rounded up.
 
 Exempt endpoints: `GET /api/v1/health`, `OPTIONS` (preflight).
 
@@ -4669,7 +4817,7 @@ Request bodies are limited to **50 MiB** (52,428,800 bytes). Requests exceeding 
 
 ```json
 {
-  "error": "Request body too large. Maximum size: 52428800 bytes",
+  "error": "Request body exceeds maximum size of 52,428,800 bytes",
   "code": "payload_too_large"
 }
 ```
@@ -4678,11 +4826,11 @@ Only `POST`, `PUT`, and `PATCH` requests are checked. Prompt-bearing fields such
 
 ### Content-Type Enforcement
 
-All `POST`, `PUT`, and `PATCH` requests must include a `Content-Type` header containing `application/json`. Missing or incorrect content types receive `415 Unsupported Media Type`.
+`POST`, `PUT`, and `PATCH` requests with a body must send a `Content-Type` containing `json` or `multipart/form-data`. Other content types receive `415 Unsupported Media Type`. Requests with an empty body pass. This check runs before every handler, so a raw-binary file upload with a non-JSON `Content-Type` (such as `text/markdown`) is currently rejected here; use multipart for uploads.
 
 ```json
 {
-  "error": "Content-Type must be application/json",
+  "error": "Content-Type must be application/json or multipart/form-data",
   "code": "unsupported_media_type"
 }
 ```
@@ -4707,7 +4855,7 @@ The API server enforces the same layered safety model as the terminal REPL:
 
 ## Concurrency
 
-Each prompt submission runs inside a PHP Fiber. The ReactPHP event loop remains responsive while agent turns execute. Only one agent run per session is allowed at a time — concurrent requests to the same session return `409 Conflict`.
+Each prompt submission runs in a separate `turn:run` child process, and the server polls SQLite for its events, so the ReactPHP event loop stays responsive while agent turns execute. Only one agent run per session is allowed at a time — concurrent requests to the same session return `409 agent_busy`.
 
 ## REPL Command Mapping
 
@@ -4720,14 +4868,14 @@ The `/mcp` REPL command itself comes from the optional `coquibot/coqui-toolkit-m
 | `/new` | `POST /api/v1/sessions` | Creates a new session |
 | `/sessions` | `GET /api/v1/sessions` | Lists all sessions |
 | `/history` | `GET /api/v1/sessions/{id}/messages` | Lists all messages in a session |
-| `/model` | `GET /api/v1/config/models` | Lists available models and current config |
+| `/model` | `GET /api/v1/config/models` | Lists configured models and the primary model |
 | `/config` | `GET /api/v1/config` | Returns current configuration (sanitized) |
 | `/config history on\|off` | `PATCH /api/v1/config/context` | Toggles conversation-history system-prompt mode and requires restart |
 | `/tasks` | `GET /api/v1/tasks` | Lists background tasks |
 | `/task <id>` | `GET /api/v1/tasks/{id}` | Gets task detail |
 | `/task-cancel <id>` | `POST /api/v1/tasks/{id}/cancel` | Cancels a running or pending task |
 | `/projects` | `GET /api/v1/projects` | Lists projects |
-| `—` | `GET /api/v1/server/info` | Returns server runtime capabilities and status |
+| `—` | `GET /api/v1/server/info` | Returns server runtime status |
 | `/toolkits` | `GET /api/v1/toolkits` | Lists all toolkit packages and tools with visibility |
 | `/toolkits enable <pkg>` | `POST /api/v1/toolkits/visibility` | Sets package or tool visibility to enabled |
 | `/toolkits stub <pkg>` | `POST /api/v1/toolkits/visibility` | Sets package or tool visibility to stub |
@@ -4793,10 +4941,10 @@ Mutating REPL workflows such as `/config edit`, `/roles update`, and most schedu
 | `POST` | `/api/v1/sessions/{id}/messages` | Yes | Send prompt (`SSE` by default, `?stream=false` for blocking) |
 | `DELETE` | `/api/v1/sessions/{id}/messages/{messageId}` | Yes | Delete a message |
 | `POST` | `/api/v1/sessions/{id}/files` | Yes | Upload a content blob (multipart or raw binary) |
-| `GET` | `/api/v1/sessions/{id}/files/{ref}` | Yes | Download a blob by `content_ref` (Range-aware) |
+| `GET` | `/api/v1/sessions/{id}/files/{fileId}` | Yes | Download a blob by `content_ref` (Range-aware) |
 | `GET` | `/api/v1/sessions/{id}/turns` | Yes | List turns |
 | `GET` | `/api/v1/sessions/{id}/turns/{turnId}` | Yes | Get turn with messages |
-| `GET` | `/api/v1/sessions/{id}/turns/{turnId}/events` | Yes | List replayable turn events |
+| `GET` | `/api/v1/sessions/{id}/turns/{turnId}/events` | Yes | List stored turn events |
 | `GET` | `/api/v1/sessions/{id}/child-runs` | Yes | List child runs |
 | `POST` | `/api/v1/sessions/{id}/child-runs` | Yes | Spawn a child run (gated: top-level full-access only; `202`, sync-execute) |
 | `GET` | `/api/v1/sessions/{id}/child-runs/{childRunId}` | Yes | Get a single child run |
@@ -4817,7 +4965,7 @@ Mutating REPL workflows such as `/config edit`, `/roles update`, and most schedu
 | `GET` | `/api/v1/personas` | Yes | List discovered personas for app pickers |
 | `GET` | `/api/v1/personas/{name}` | Yes | Get persona detail |
 | `POST` | `/api/v1/personas` | Yes | Create a persona |
-| `PATCH` | `/api/v1/personas/{name}` | Yes | Update soul, backstory, and preferences for a persona |
+| `PATCH` | `/api/v1/personas/{name}` | Yes | Update a persona (soul, model, roles, backstory, context, preferences) |
 | `DELETE` | `/api/v1/personas/{name}` | Yes | Delete a non-default persona |
 | `GET` | `/api/v1/credentials` | Yes | List credential keys |
 | `GET` | `/api/v1/credentials/requirements` | Yes | List declared credential requirements |
@@ -4836,10 +4984,8 @@ Mutating REPL workflows such as `/config edit`, `/roles update`, and most schedu
 | `GET` | `/api/v1/tasks/{id}/events` | Yes | Stream task events (SSE) |
 | `POST` | `/api/v1/tasks/{id}/input` | Yes | Inject input into running task |
 | `POST` | `/api/v1/tasks/{id}/cancel` | Yes | Cancel a task |
-| `GET` | `/api/v1/projects` | Yes | List projects |
-| `GET` | `/api/v1/projects/{idOrSlug}` | Yes | Get project detail |
 | `GET` | `/api/v1/server/stats` | Yes | Database and server statistics |
-| `GET` | `/api/v1/server/info` | Yes | Server capabilities and commands |
+| `GET` | `/api/v1/server/info` | Yes | Server runtime status: version, memory, tasks, loops, restart state |
 | `GET` | `/api/v1/server/instance` | Yes | CAP `InstanceInfo` capability-discovery document |
 | `POST` | `/api/v1/server/restart` | Yes | Restart a launcher-managed API process |
 | `GET` | `/api/v1/server/commands` | Yes | Get runtime slash-command metadata (`/help` equivalent) |
@@ -4886,7 +5032,7 @@ Mutating REPL workflows such as `/config edit`, `/roles update`, and most schedu
 | `GET` | `/api/v1/loops/{id}` | Yes | Get loop details |
 | `PATCH` | `/api/v1/loops/{id}` | Yes | Update editable loop fields |
 | `DELETE` | `/api/v1/loops/{id}` | Yes | Delete a terminal loop |
-| `GET` | `/api/v1/loops/{id}/live` | Yes | Poll-friendly snapshot of an in-flight loop |
+| `GET` | `/api/v1/loops/{id}/live` | Yes | CAP loop-live snapshot (status, budget, current stages) |
 | `GET` | `/api/v1/loops/{id}/events` | Yes | Stream loop progress nudges (SSE) |
 | `GET` | `/api/v1/loops/{id}/history` | Yes | Full iteration timeline with stage results |
 | `GET` | `/api/v1/loops/{id}/metrics` | Yes | Aggregate loop counts and timings |
@@ -4902,7 +5048,7 @@ Mutating REPL workflows such as `/config edit`, `/roles update`, and most schedu
 | `POST` | `/api/v1/sessions/{id}/artifacts` | Yes | Create artifact |
 | `GET` | `/api/v1/sessions/{id}/artifacts` | Yes | List artifacts |
 | `GET` | `/api/v1/sessions/{id}/artifacts/{artifactId}` | Yes | Get artifact |
-| `PATCH` | `/api/v1/sessions/{id}/artifacts/{artifactId}` | Yes | Update artifact metadata or content |
+| `PATCH` | `/api/v1/sessions/{id}/artifacts/{artifactId}` | Yes | Update artifact title, content, metadata, or project link |
 | `DELETE` | `/api/v1/sessions/{id}/artifacts/{artifactId}` | Yes | Delete artifact |
 | `GET` | `/api/v1/sessions/{id}/questions` | Yes | List pending structured questions |
 | `POST` | `/api/v1/sessions/{id}/questions/{questionId}/answer` | Yes | Answer a structured question by id |
