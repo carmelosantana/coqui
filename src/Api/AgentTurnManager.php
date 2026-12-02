@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CoquiBot\Coqui\Api;
 
 use CoquiBot\Coqui\Contract\AgentTurnResult;
+use CoquiBot\Coqui\Contract\TurnStatus;
 use CoquiBot\Coqui\Storage\SessionStorage;
 use CoquiBot\Coqui\Support\ProcessSpawner;
 
@@ -227,6 +228,7 @@ final class AgentTurnManager
             ]);
 
             if ($updated) {
+                $this->storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Failed);
                 $this->storage->appendTurnEvent($turnProcessId, 'error', [
                     'message' => sprintf('Process exited with code %d', $exitCode),
                 ]);

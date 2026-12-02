@@ -10,6 +10,7 @@ use CoquiBot\Coqui\Api\ProcessCancellationToken;
 use CoquiBot\Coqui\Config\AutoApprovalPolicy;
 use CoquiBot\Coqui\Config\BootManager;
 use CoquiBot\Coqui\Contract\AgentTurnResult;
+use CoquiBot\Coqui\Contract\TurnStatus;
 use CoquiBot\Coqui\Contract\SessionType;
 use CoquiBot\Coqui\Command\WorkspaceOverrideResolver;
 use CoquiBot\Coqui\Observer\NullObserver;
@@ -234,6 +235,7 @@ final class TurnRunCommand extends Command
             }
 
             if ($cancellationToken->isCancelled()) {
+                $storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Cancelled);
                 $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
                     'error' => 'Cancelled via SIGTERM',
                     'result' => $turnResult->content,
@@ -248,6 +250,7 @@ final class TurnRunCommand extends Command
             }
 
             if ($turnResult->error !== null) {
+                $storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Failed);
                 $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
                     'error' => $turnResult->error,
                     'result' => $turnResult->content,
@@ -274,6 +277,7 @@ final class TurnRunCommand extends Command
 
             return Command::SUCCESS;
         } catch (\Throwable $e) {
+            $storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Failed);
             $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
                 'error' => $e->getMessage(),
             ]);

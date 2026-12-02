@@ -18,3 +18,13 @@ test('turn:run hands its SIGTERM cancellation token to every agent run', functio
             ->and($call[1])->toContain('cancellationToken: $cancellationToken');
     }
 });
+
+test('turn:run records a stopped turn row as cancelled and a failed one as failed', function () {
+    $source = (string) file_get_contents(__DIR__ . '/../../../src/Command/TurnRunCommand.php');
+
+    preg_match('/if \(\$cancellationToken->isCancelled\(\)\) \{(.*?)return 2;/s', $source, $cancelBranch);
+    preg_match('/if \(\$turnResult->error !== null\) \{(.*?)return Command::FAILURE;/s', $source, $errorBranch);
+
+    expect($cancelBranch[1] ?? '')->toContain('setTurnStatusForProcess($turnProcessId, TurnStatus::Cancelled)')
+        ->and($errorBranch[1] ?? '')->toContain('setTurnStatusForProcess($turnProcessId, TurnStatus::Failed)');
+});

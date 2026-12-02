@@ -6,6 +6,7 @@ namespace CoquiBot\Coqui\Agent;
 
 use CoquiBot\Coqui\Contract\AgentTurnResult;
 use CoquiBot\Coqui\Contract\DeferredWorkQueue;
+use CoquiBot\Coqui\Contract\TurnStatus;
 use CoquiBot\Coqui\Storage\SessionStorage;
 
 /**
@@ -430,6 +431,7 @@ final readonly class GroupTurnCoordinator
                 durationMs: $turnResult->durationMs,
                 toolsUsed: '[]',
                 childAgentCount: 0,
+                status: TurnStatus::Failed,
             );
         } else {
             $this->storage->completeTurn(

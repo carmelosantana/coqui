@@ -1481,3 +1481,141 @@ test('run stops a turn past the default 32 MiB response cap as budget exhausted'
         cleanupAgentRunnerFixture($fixture);
     }
 });
+
+// --- turn row status (failed / cancelled are recorded, not just completed) ---
+
+function makeAgentRunnerWithProvider(array $fixture, ProviderInterface $provider): AgentRunner
+{
+    return new AgentRunner(
+        roleResolver: new RoleResolver($fixture['config']),
+        config: $fixture['config'],
+        projectRoot: dirname(__DIR__, 3),
+        workspacePath: $fixture['workspacePath'],
+        storage: $fixture['storage'],
+        observer: null,
+        discovery: $fixture['discovery'],
+        blacklist: $fixture['blacklist'],
+        credentialResolver: makeTestCredentialResolver($fixture['workspacePath']),
+        providerFactory: new ProviderFactory($fixture['config']),
+        deps: new AgentRunnerDependencies(
+            providerResolver: static fn(string $model): ProviderInterface => $provider,
+        ),
+    );
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function latestTurnRow(array $fixture, string $sessionId): array
+{
+    $turns = $fixture['storage']->getTurns($sessionId);
+
+    return $turns[array_key_last($turns)];
+}
+
+test('run records a turn that ended in a provider failure as failed', function () {
+    $fixture = createAgentRunnerFixture();
+
+    try {
+        $runner = makeAgentRunnerWithProvider($fixture, makeFinishReasonProvider(ProviderFinishReason::Error, ''));
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+        $runner->run('Do the thing', $sessionId, allowAllPolicy());
+
+        expect(latestTurnRow($fixture, $sessionId)['status'])->toBe('failed');
+    } finally {
+        cleanupAgentRunnerFixture($fixture);
+    }
+});
+
+test('run records a turn that threw as failed', function () {
+    $fixture = createAgentRunnerFixture();
+
+    $provider = new class implements ProviderInterface {
+        public function chat(array $messages, array $tools = [], array $options = []): Response
+        {
+            throw new \RuntimeException('boom');
+        }
+
+        public function stream(array $messages, array $tools = [], array $options = []): iterable
+        {
+            throw new \RuntimeException('boom');
+        }
+
+        public function streamEvents(array $messages, array $tools = [], array $options = []): iterable
+        {
+            throw new \RuntimeException('boom');
+        }
+
+        public function structured(array $messages, string $schema, array $options = []): mixed
+        {
+            return [];
+        }
+
+        public function models(): array
+        {
+            return [];
+        }
+
+        public function isAvailable(): bool
+        {
+            return true;
+        }
+
+        public function getModel(): string
+        {
+            return 'test/mock';
+        }
+
+        public function withModel(string $model): static
+        {
+            return $this;
+        }
+    };
+
+    try {
+        $runner = makeAgentRunnerWithProvider($fixture, $provider);
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+        $runner->run('Do the thing', $sessionId, allowAllPolicy());
+
+        expect(latestTurnRow($fixture, $sessionId)['status'])->toBe('failed');
+    } finally {
+        cleanupAgentRunnerFixture($fixture);
+    }
+});
+
+test('run records a successful turn as completed', function () {
+    $fixture = createAgentRunnerFixture();
+
+    try {
+        $runner = makeAgentRunnerWithProvider($fixture, makeFinishReasonProvider(ProviderFinishReason::Stop, 'Done.'));
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+        $runner->run('Do the thing', $sessionId, allowAllPolicy());
+
+        expect(latestTurnRow($fixture, $sessionId)['status'])->toBe('completed');
+    } finally {
+        cleanupAgentRunnerFixture($fixture);
+    }
+});
+
+test('run records a stopped turn as cancelled', function () {
+    $fixture = createAgentRunnerFixture();
+
+    try {
+        $runner = makeAgentRunnerWithProvider($fixture, makeCountingProvider(new ArrayObject()));
+        $token = new \CoquiBot\Coqui\Api\ProcessCancellationToken();
+        $token->cancel();
+
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+        $runner->runWithObserver(
+            'Do the thing',
+            $sessionId,
+            allowAllPolicy(),
+            new \CoquiBot\Coqui\Observer\NullObserver(),
+            cancellationToken: $token,
+        );
+
+        expect(latestTurnRow($fixture, $sessionId)['status'])->toBe('cancelled');
+    } finally {
+        cleanupAgentRunnerFixture($fixture);
+    }
+});

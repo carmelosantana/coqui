@@ -247,3 +247,30 @@ test('cancel signals the detached turn:run child, not the exited setsid wrapper'
 
     expect($stopped)->toBeTrue();
 });
+
+test('reap marks the turn row of a crashed child failed', function () {
+    $bin = $this->workspace . '/fake-coqui';
+    writeFakeTurnBin($bin, $this->autoload, $this->dbPath, 'crash_after_ready', $this->sentinel, $this->ready);
+
+    $manager = new AgentTurnManager(
+        storage: $this->storage,
+        coquiBinPath: $bin,
+        configPath: '',
+        workDir: $this->workspace,
+        workspacePath: $this->workspace,
+    );
+
+    $turnProcessId = $manager->start($this->sessionId, 'Say PONG');
+    expect($turnProcessId)->not->toBeNull();
+    // The runner opens the turn row as `running` before the child dies.
+    $turnId = $this->storage->createTurn($this->sessionId, 'Say PONG', 'test/model', $turnProcessId);
+
+    $storage = $this->storage;
+    $ok = tickUntil($manager, function () use ($storage, $turnProcessId) {
+        $tp = $storage->getTurnProcess($turnProcessId);
+        return $tp !== null && $tp['status'] === 'failed';
+    });
+
+    expect($ok)->toBeTrue();
+    expect($this->storage->getTurn($turnId)['status'])->toBe('failed');
+});

@@ -16,6 +16,7 @@ use CarmeloSantana\PHPAgents\Enum\ToolResultStatus;
 use CoquiBot\Coqui\Contract\AuditRedactorInterface;
 use CoquiBot\Coqui\Contract\CoquiDefaults;
 use CoquiBot\Coqui\Contract\SessionType;
+use CoquiBot\Coqui\Contract\TurnStatus;
 use CoquiBot\Coqui\Support\CoquiProcessChecker;
 use CoquiBot\Coqui\Support\IdGenerator;
 use CoquiBot\Coqui\Support\SchemaHelper;
@@ -2444,6 +2445,7 @@ final class SessionStorage
         int $durationMs,
         string $toolsUsed,
         int $childAgentCount,
+        TurnStatus $status = TurnStatus::Completed,
     ): void {
         $now = date('c');
 
@@ -2457,7 +2459,7 @@ final class SessionStorage
                 duration_ms = :duration_ms,
                 tools_used = :tools_used,
                 child_agent_count = :child_agent_count,
-                status = 'completed',
+                status = :status,
                 completed_at = :completed_at
             WHERE id = :id
         SQL);
@@ -2471,8 +2473,32 @@ final class SessionStorage
             'duration_ms' => $durationMs,
             'tools_used' => $toolsUsed,
             'child_agent_count' => $childAgentCount,
+            'status' => $status->value,
             'completed_at' => $now,
             'id' => $turnId,
+        ]);
+    }
+
+    /**
+     * Record the final status of every turn row a turn process wrote.
+     *
+     * The turn:run child knows the outcome (a Stop, an error, a crash) only after
+     * the runner has finalized the row, so it sets the status here last. A row
+     * still `running` is also given a completion time.
+     */
+    public function setTurnStatusForProcess(string $turnProcessId, TurnStatus $status): void
+    {
+        $stmt = $this->db->prepare(<<<SQL
+            UPDATE turns
+            SET status = :status,
+                completed_at = COALESCE(completed_at, :completed_at)
+            WHERE turn_process_id = :turn_process_id
+        SQL);
+
+        $stmt->execute([
+            'status' => $status->value,
+            'completed_at' => date('c'),
+            'turn_process_id' => $turnProcessId,
         ]);
     }
 
