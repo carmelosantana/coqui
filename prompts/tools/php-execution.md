@@ -19,7 +19,7 @@ Preferred workflow:
 Prefer `php_execute` over `exec` whenever the real task is "run some PHP".
 Do not shell out to `php -r` or `php -l` for normal snippet work.
 
-Use shell or composer tools instead when you need repository-wide validation or automation:
+Use `exec` instead when you need repository-wide validation or automation:
 
 - `composer test`
 - `composer analyse`

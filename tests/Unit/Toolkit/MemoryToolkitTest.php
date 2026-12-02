@@ -100,3 +100,11 @@ test('memory_inspect_persona returns only target persona memories', function () 
     expect($result->content)->not->toContain('Trinity continuity note');
     expect($result->content)->not->toContain('Shared continuity note');
 });
+test('the memory prompt names only tools the memory toolkit registers', function () {
+    $prompt = (string) file_get_contents(dirname(__DIR__, 3) . '/prompts/tools/memory.md');
+    preg_match_all('/`(memory_[a-z_]+)`/', $prompt, $matches);
+    $registered = array_map(fn($tool) => $tool->name(), $this->orchestratorToolkit->tools());
+
+    expect($matches[1])->not->toBeEmpty()
+        ->and(array_values(array_diff(array_unique($matches[1]), $registered)))->toBe([]);
+});
