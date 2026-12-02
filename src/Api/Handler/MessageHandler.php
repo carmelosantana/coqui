@@ -410,8 +410,7 @@ final readonly class MessageHandler
             return null;
         }
 
-        $data = $event['data'] ?? '{}';
-        $decoded = is_string($data) ? json_decode($data, true) : $data;
+        $decoded = json_decode($event['data'] ?? '{}', true);
 
         return is_array($decoded) ? $decoded : null;
     }
