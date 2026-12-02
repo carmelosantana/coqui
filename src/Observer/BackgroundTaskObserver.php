@@ -86,7 +86,8 @@ final class BackgroundTaskObserver implements SplObserver
             'agent.text_delta' => 'text_delta',
             'agent.tool_call' => 'tool_call',
             'agent.tool_result' => 'tool_result',
-            'agent.done' => 'done',
+            // `done` is the task stream's terminal frame, so the agent's own is renamed.
+            'agent.done' => 'agent_done',
             'agent.error' => 'error',
             'agent.finish' => 'cancelled',
             'child.start' => 'child_start',

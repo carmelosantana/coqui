@@ -2934,9 +2934,9 @@ event: done
 data: {"status":"completed"}
 ```
 
-Agent events are `agent_start` `{}`, `iteration` `{number}`, `reasoning` `{content}`, `text_delta` `{content}`, `tool_call` `{id, tool, arguments}`, `tool_result` `{content, success}` (content cut to 2,000 characters), `done` `{content}`, `error` `{message}`, `cancelled` `{message: "Task cancelled"}`, `child_start`, and `child_end`. The task manager adds lifecycle events such as `completed`, `failed`, `cancel_requested`, and `budget_exhausted`.
+Agent events are `agent_start` `{}`, `iteration` `{number}`, `reasoning` `{content}`, `text_delta` `{content}`, `tool_call` `{id, tool, arguments}`, `tool_result` `{content, success}` (content cut to 2,000 characters), `agent_done` `{content}`, `error` `{message}`, `cancelled` `{message: "Task cancelled"}`, `child_start`, and `child_end`. The task manager adds lifecycle events such as `completed`, `failed`, `cancel_requested`, and `budget_exhausted`.
 
-The agent's own `done {content}` frame arrives before the stream's terminal `done {status}` frame, so check for `status` to detect the end. If the server fails to read events, it sends a terminal `error` frame (`{"error": "The task event stream failed", "code": "internal_error"}`) and closes.
+`done` `{status}` is always the single terminal frame; the agent's own final text arrives earlier as `agent_done`. If the server fails to read events, it sends a terminal `error` frame (`{"error": "The task event stream failed", "code": "internal_error"}`) and closes.
 
 **Response `404`**
 
