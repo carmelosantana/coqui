@@ -274,3 +274,35 @@ test('reap marks the turn row of a crashed child failed', function () {
     expect($ok)->toBeTrue();
     expect($this->storage->getTurn($turnId)['status'])->toBe('failed');
 });
+
+test('shutdown stops the detached turn:run child, not just the exited setsid wrapper', function () {
+    $bin = $this->workspace . '/fake-coqui';
+    writeFakeTurnBin($bin, $this->autoload, $this->dbPath, 'complete_after_sentinel', $this->sentinel, $this->ready);
+    file_put_contents($this->sentinel, '1');
+
+    $manager = new AgentTurnManager(
+        storage: $this->storage,
+        coquiBinPath: $bin,
+        configPath: '',
+        workDir: $this->workspace,
+        workspacePath: $this->workspace,
+    );
+
+    $turnProcessId = $manager->start($this->sessionId, 'Say PONG');
+    $ready = $this->ready;
+    expect(tickUntil($manager, fn() => file_exists($ready)))->toBeTrue();
+    $childPid = (int) ($this->storage->getTurnProcess($turnProcessId)['pid'] ?? 0);
+
+    $manager->shutdown();
+
+    $deadline = microtime(true) + 5.0;
+    while (\CoquiBot\Coqui\Support\ProcessSpawner::isProcessAlive($childPid) && microtime(true) < $deadline) {
+        usleep(100000);
+    }
+    $stopped = !\CoquiBot\Coqui\Support\ProcessSpawner::isProcessAlive($childPid);
+    if (!$stopped) {
+        posix_kill($childPid, SIGKILL);
+    }
+
+    expect($stopped)->toBeTrue();
+});

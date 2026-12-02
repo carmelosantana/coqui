@@ -126,8 +126,11 @@ final class ProcessSpawner
             return;
         }
 
-        $status = proc_get_status($process);
-        if (!$status['running']) {
+        // The handle may be a `setsid --fork` wrapper that exited at once while
+        // $pid (the detached child) still runs, so both must be gone.
+        $running = static fn(): bool => proc_get_status($process)['running'] || self::isProcessAlive($pid);
+
+        if (!$running()) {
             return;
         }
 
@@ -161,8 +164,7 @@ final class ProcessSpawner
             usleep(self::GRACEFUL_POLL_INTERVAL_US);
             $elapsedUs += self::GRACEFUL_POLL_INTERVAL_US;
 
-            $status = proc_get_status($process);
-            if (!$status['running']) {
+            if (!$running()) {
                 return; // Exited cleanly
             }
         }
