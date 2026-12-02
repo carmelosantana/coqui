@@ -2076,7 +2076,7 @@ final class SessionStorage
     private function normalizeSessionRows(array $rows): array
     {
         return array_map(
-            fn(array $row): array => $this->hydrateSessionRow($this->normalizeSessionRow($row)),
+            fn(array $row): array => $this->hydrateSessionRow($this->normalizeSessionRow($row), true),
             $rows,
         );
     }
