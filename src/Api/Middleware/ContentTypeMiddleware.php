@@ -13,10 +13,13 @@ use React\Http\Message\Response;
  * Content-Type validation middleware.
  *
  * Requires POST, PUT, and PATCH requests to include a JSON or multipart content type.
- * Rejects requests with missing or unsupported Content-Type headers.
+ * Rejects requests with missing or unsupported Content-Type headers. The session
+ * file upload route is exempt: it stores a raw body typed by its own Content-Type.
  */
 final class ContentTypeMiddleware
 {
+    private const string RAW_UPLOAD_PATH = '#^/api/v1/sessions/[^/]+/files$#';
+
     /**
      * @param callable(ServerRequestInterface): Response $next
      */
@@ -26,6 +29,10 @@ final class ContentTypeMiddleware
 
         // Only validate body-carrying methods
         if (!in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
+            return $next($request);
+        }
+
+        if ($method === 'POST' && preg_match(self::RAW_UPLOAD_PATH, $request->getUri()->getPath()) === 1) {
             return $next($request);
         }
 

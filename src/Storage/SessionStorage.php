@@ -476,6 +476,7 @@ final class SessionStorage
                 status       INTEGER NOT NULL,
                 body         TEXT NOT NULL,
                 content_type TEXT NOT NULL DEFAULT '',
+                request_hash TEXT NOT NULL DEFAULT '',
                 created_at   TEXT NOT NULL,
                 PRIMARY KEY ("key", route, actor)
             )
@@ -1713,6 +1714,19 @@ final class SessionStorage
     }
 
     /**
+     * Delete one message only if it belongs to the given session.
+     *
+     * @return bool True when a row was deleted
+     */
+    public function deleteSessionMessage(string $sessionId, string $messageId): bool
+    {
+        $stmt = $this->db->prepare('DELETE FROM messages WHERE id = :id AND session_id = :session_id');
+        $stmt->execute([':id' => $messageId, ':session_id' => $sessionId]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
      * Delete specific messages by ID. Used by doctor --repair.
      *
      * @param string[] $messageIds
@@ -2024,7 +2038,7 @@ final class SessionStorage
         // CAP 0.5.0 fields. Default-tolerant so rows from SELECTs that omit the new
         // columns still normalize. model passes through nullable (null ⇒ inherit).
         $row['kind'] = is_string($row['kind'] ?? null) && $row['kind'] !== '' ? $row['kind'] : 'chat';
-        $row['pinned'] = (int) ($row['pinned'] ?? 0);
+        $row['pinned'] = (bool) ($row['pinned'] ?? false);
         $row['version'] = is_scalar($row['version'] ?? null) ? max(1, (int) $row['version']) : 1;
         $row['workspace'] = is_string($row['workspace'] ?? null) && $row['workspace'] !== ''
             ? $row['workspace']
@@ -2062,7 +2076,7 @@ final class SessionStorage
     private function normalizeSessionRows(array $rows): array
     {
         return array_map(
-            fn(array $row): array => $this->hydrateSessionRow($this->normalizeSessionRow($row)),
+            fn(array $row): array => $this->hydrateSessionRow($this->normalizeSessionRow($row), true),
             $rows,
         );
     }

@@ -1009,3 +1009,50 @@ test('session handler update rejects changes to closed sessions', function () {
         cleanupApiSessionHandlerFixture($fixture);
     }
 });
+test('session handler PATCH returns pinned as a bool', function () {
+    $fixture = createApiSessionHandlerFixture();
+
+    try {
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+
+        $response = $fixture['handler']->update(
+            new ServerRequest(
+                'PATCH',
+                '/api/v1/sessions/' . $sessionId,
+                ['Content-Type' => 'application/json'],
+                json_encode(['pinned' => true]) ?: '',
+            ),
+            $sessionId,
+        );
+        $body = json_decode((string) $response->getBody(), true);
+
+        expect($response->getStatusCode())->toBe(200);
+        expect($body['pinned'])->toBeTrue();
+        expect($fixture['storage']->getSession($sessionId)['pinned'])->toBeTrue();
+    } finally {
+        cleanupApiSessionHandlerFixture($fixture);
+    }
+});
+
+test('session handler list rows carry a group session roster', function () {
+    $fixture = createApiSessionHandlerFixture();
+
+    try {
+        $created = $fixture['handler']->create(new ServerRequest(
+            'POST',
+            '/api/v1/sessions',
+            ['Content-Type' => 'application/json'],
+            json_encode(['group_enabled' => true, 'members' => ['nova', 'caelum']]) ?: '',
+        ));
+        $groupId = json_decode((string) $created->getBody(), true)['id'];
+
+        $response = $fixture['handler']->list(new ServerRequest('GET', '/api/v1/sessions'));
+        $rows = json_decode((string) $response->getBody(), true)['data'];
+        $row = array_values(array_filter($rows, static fn(array $r): bool => $r['id'] === $groupId))[0];
+
+        expect($row['members'])->toBe(['caelum', 'nova']);
+        expect(array_column($row['group_members'], 'persona_id'))->toBe(['caelum', 'nova']);
+    } finally {
+        cleanupApiSessionHandlerFixture($fixture);
+    }
+});

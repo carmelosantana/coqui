@@ -106,3 +106,31 @@ test('allows PATCH with application/vnd.api+json', function () {
 
     expect($response->getStatusCode())->toBe(200);
 });
+
+test('allows a raw binary body on the session file upload route', function () {
+    $middleware = new ContentTypeMiddleware();
+    $request = new ServerRequest(
+        'POST',
+        '/api/v1/sessions/123/files',
+        ['Content-Type' => 'image/png'],
+        "\x89PNG\r\n\x1a\n",
+    );
+
+    $response = $middleware($request, fn() => new Response(201, [], 'ok'));
+
+    expect($response->getStatusCode())->toBe(201);
+});
+
+test('still rejects a raw binary body on other routes', function () {
+    $middleware = new ContentTypeMiddleware();
+    $request = new ServerRequest(
+        'POST',
+        '/api/v1/sessions/123/files/extra',
+        ['Content-Type' => 'image/png'],
+        "\x89PNG\r\n\x1a\n",
+    );
+
+    $response = $middleware($request, fn() => new Response(201, [], 'ok'));
+
+    expect($response->getStatusCode())->toBe(415);
+});

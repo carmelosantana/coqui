@@ -211,3 +211,51 @@ test('a replayed buffered response reproduces the original Content-Type', functi
         cleanupSqliteTestDb($dbPath);
     }
 });
+
+test('a reused key on a different concrete path is rejected 409 without running the handler', function () {
+    [$mw, $dbPath] = makeIdempotencyMiddleware();
+    try {
+        $calls = 0;
+        $next = function () use (&$calls): Response {
+            $calls++;
+            return Router::jsonResponse(['id' => 'msg-' . $calls], 201);
+        };
+
+        $mw((new ServerRequest('POST', '/api/v1/sessions/s1/messages'))->withHeader('Idempotency-Key', 'k'), $next);
+        $second = $mw((new ServerRequest('POST', '/api/v1/sessions/s2/messages'))->withHeader('Idempotency-Key', 'k'), $next);
+
+        expect($calls)->toBe(1);
+        expect($second->getStatusCode())->toBe(409);
+        expect(json_decode((string) $second->getBody(), true)['code'])->toBe('conflict');
+    } finally {
+        cleanupSqliteTestDb($dbPath);
+    }
+});
+
+test('a reused key with a different body is rejected 409 without running the handler', function () {
+    [$mw, $dbPath] = makeIdempotencyMiddleware();
+    try {
+        $calls = 0;
+        $next = function () use (&$calls): Response {
+            $calls++;
+            return Router::jsonResponse(['id' => 'sess-' . $calls], 201);
+        };
+
+        $request = fn (string $body): ServerRequest => new ServerRequest(
+            'POST',
+            '/api/v1/sessions',
+            ['Content-Type' => 'application/json', 'Idempotency-Key' => 'k'],
+            $body,
+        );
+
+        $mw($request('{"title":"a"}'), $next);
+        $replay = $mw($request('{"title":"a"}'), $next);
+        $mismatch = $mw($request('{"title":"b"}'), $next);
+
+        expect($calls)->toBe(1);
+        expect($replay->getStatusCode())->toBe(201);
+        expect($mismatch->getStatusCode())->toBe(409);
+    } finally {
+        cleanupSqliteTestDb($dbPath);
+    }
+});

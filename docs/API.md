@@ -172,7 +172,7 @@ http://192.168.1.100:3300
 ## Content Type
 
 Most request bodies must be JSON with `Content-Type: application/json`.
-The content upload endpoint takes `Content-Type: multipart/form-data`. Its handler also understands a raw binary body, but the content-type check rejects non-JSON types with `415` first (see [Content-Type Enforcement](#content-type-enforcement)), so use multipart.
+The content upload endpoint takes `Content-Type: multipart/form-data` or a raw binary body typed by its own `Content-Type`; it is the one route exempt from [Content-Type Enforcement](#content-type-enforcement).
 All responses return `Content-Type: application/json` unless noted otherwise (SSE streams use `text/event-stream`, file downloads use the file's MIME type).
 
 ## Error Format
@@ -346,7 +346,7 @@ Session endpoints return the stored session row. Its fields are:
 | `title` | string or `null` | Session title |
 | `active_project_id` | string or `null` | Active project, if any |
 | `kind` | string | `chat` or `loop_workscope` |
-| `pinned` | bool | Pinned flag (`0`/`1` on create, resolve, member, `PATCH`, and summary responses) |
+| `pinned` | bool | Pinned flag |
 | `workspace` | string or `null` | Rooted workspace path, if set |
 | `version` | int | Optimistic-concurrency version; each applied `PATCH` adds one |
 | `status` | string | `active`, `closed`, or `archived` |
@@ -358,7 +358,7 @@ Session endpoints return the stored session row. Its fields are:
 | `group_enabled` | int | `1` for group sessions |
 | `group_composition_key`, `group_max_rounds` | string/int or `null` | Group settings |
 | `group_member_count` | int | Number of group members |
-| `group_members` | object[] | Group roster as `{persona_id, order, joined_at}`. Empty in list rows |
+| `group_members` | object[] | Group roster as `{persona_id, order, joined_at}` |
 | `members` | string[] | Owner persona plus group members. Only on `GET /api/v1/sessions` and `GET /api/v1/sessions/{id}` |
 | `token_count` | int | Cumulative tokens |
 | `created_at`, `updated_at` | string | Timestamps |
@@ -490,7 +490,7 @@ Create and resolve responses are the [session object](#session-object) plus:
   "persona_id": "caelum",
   "active_project_id": null,
   "kind": "chat",
-  "pinned": 0,
+  "pinned": false,
   "workspace": null,
   "version": 1,
   "status": "active",
@@ -733,7 +733,7 @@ Returns the updated stored [session object](#session-object) (without `members`)
   "model_role": "orchestrator",
   "model": "anthropic/claude-sonnet-4",
   "title": "My refactoring session",
-  "pinned": 1,
+  "pinned": true,
   "version": 4,
   "status": "active",
   "updated_at": "2026-02-16T15:45:12+00:00"
@@ -1231,7 +1231,7 @@ Delete a specific message from a session.
 | Status | Code | Condition |
 |--------|------|-----------|
 | `404` | `session_not_found` | Session does not exist |
-| `404` | `not_found` | Message not found |
+| `404` | `not_found` | Message not found in this session |
 | `409` | `session_closed` | Session is closed |
 
 ### Files
@@ -1252,7 +1252,7 @@ Files are content-addressed blobs. An upload persists the bytes once (deduplicat
 
 #### `POST /api/v1/sessions/{id}/files`
 
-Upload a single content blob to a session as `multipart/form-data` (the first uploaded file is stored). The handler also reads a raw binary body typed by its own `Content-Type`, but `ContentTypeMiddleware` currently returns `415` for any non-JSON, non-multipart type before the handler runs, so raw uploads fail today.
+Upload a single content blob to a session, either as `multipart/form-data` (the first uploaded file is stored) or as a raw binary body (the bytes are the body, the MIME type is the request `Content-Type`).
 
 The blob is stored content-addressed: the response is a CAP `content.json` object keyed by the SHA-256 of the bytes. Re-uploading identical bytes returns the existing object (the same `content_ref`).
 
@@ -1266,6 +1266,15 @@ Multipart:
 curl -X POST http://127.0.0.1:3300/api/v1/sessions/{id}/files \
   -H "Authorization: Bearer YOUR_API_KEY" \
   -F "files[]=@screenshot.png"
+```
+
+Raw binary:
+
+```bash
+curl -X POST http://127.0.0.1:3300/api/v1/sessions/{id}/files \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: image/png" \
+  --data-binary @screenshot.png
 ```
 
 **Response `201`**
@@ -3923,10 +3932,10 @@ refetch this snapshot on each nudge.
   "current_iteration": 1,
   "current_stage": 1,
   "budget": {
-    "tokens_used": 0,
+    "tokens_used": 18240,
     "iterations_used": 1,
     "max_iterations": 4,
-    "elapsed_ms": 0
+    "elapsed_ms": 95210
   },
   "stages": [
     {
@@ -3945,7 +3954,7 @@ refetch this snapshot on each nudge.
 }
 ```
 
-Statuses use the CAP vocabulary. A loop in `needs_rework` reads `blocked`. Stage `completed` reads `done`, `failed` reads `blocked`, and `needs_rework` reads `needs_context`. `budget.tokens_used` and `budget.elapsed_ms` are currently always `0`; `iterations_used` equals `current_iteration`.
+Statuses use the CAP vocabulary. A loop in `needs_rework` reads `blocked`. Stage `completed` reads `done`, `failed` reads `blocked`, and `needs_rework` reads `needs_context`. `budget.tokens_used` sums the tokens of the loop's stage task turns, `budget.elapsed_ms` runs from start to completion (or to now while running), and `iterations_used` equals `current_iteration`.
 
 **Response `404`** — loop not found.
 
@@ -4819,7 +4828,7 @@ Only `POST`, `PUT`, and `PATCH` requests are checked. Prompt-bearing fields such
 
 ### Content-Type Enforcement
 
-`POST`, `PUT`, and `PATCH` requests with a body must send a `Content-Type` containing `json` or `multipart/form-data`. Other content types receive `415 Unsupported Media Type`. Requests with an empty body pass. This check runs before every handler, so a raw-binary file upload with a non-JSON `Content-Type` (such as `text/markdown`) is currently rejected here; use multipart for uploads.
+`POST`, `PUT`, and `PATCH` requests with a body must send a `Content-Type` containing `json` or `multipart/form-data`. Other content types receive `415 Unsupported Media Type`. Requests with an empty body pass. `POST /api/v1/sessions/{id}/files` is exempt so it can take a raw binary body.
 
 ```json
 {
@@ -4832,7 +4841,7 @@ Only `POST`, `PUT`, and `PATCH` requests are checked. Prompt-bearing fields such
 
 These creator routes honour an `Idempotency-Key` header: `POST /sessions`, `POST /sessions/{id}/members`, `POST /sessions/{id}/files`, `POST /sessions/{id}/artifacts`, `POST /personas`, `POST /tasks`, `POST /schedules`, and `POST /loops`. The first request runs and its buffered response is stored; a later request with the same key replays that stored response without running the handler again. Streaming responses are never stored. Other routes, including `POST /sessions/{id}/messages`, ignore the header.
 
-The key is matched by route template and caller only, not by the concrete path or the request body. Reusing a key for a different session or a different body replays the first response, so generate a fresh key for every distinct request.
+A replay also requires the same concrete path and body (multipart bodies compare their fields and file contents). Reusing a key for a different session or a different body returns `409 conflict` without running the handler.
 
 ## CORS
 
@@ -4939,7 +4948,7 @@ Mutating REPL workflows such as `/config edit`, `/roles update`, and most schedu
 | `GET` | `/api/v1/sessions/{id}/messages` | Yes | List messages |
 | `POST` | `/api/v1/sessions/{id}/messages` | Yes | Send prompt (`SSE` by default, `?stream=false` for blocking) |
 | `DELETE` | `/api/v1/sessions/{id}/messages/{messageId}` | Yes | Delete a message |
-| `POST` | `/api/v1/sessions/{id}/files` | Yes | Upload a content blob (multipart) |
+| `POST` | `/api/v1/sessions/{id}/files` | Yes | Upload a content blob (multipart or raw binary) |
 | `GET` | `/api/v1/sessions/{id}/files/{fileId}` | Yes | Download a blob by `content_ref` (Range-aware) |
 | `GET` | `/api/v1/sessions/{id}/turns` | Yes | List turns |
 | `GET` | `/api/v1/sessions/{id}/turns/{turnId}` | Yes | Get turn with messages |

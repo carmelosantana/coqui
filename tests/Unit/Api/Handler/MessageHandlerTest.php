@@ -353,3 +353,16 @@ test('tool_result with no correlating tool_call_id is dropped', function () {
 
     expect($mapped)->toBeNull();
 });
+test('message handler 404s deleting a message that belongs to another session', function () {
+    $otherSession = $this->storage->createSession('orchestrator', 'test/model');
+    $foreignId = $this->storage->addMessage($otherSession, 'user', 'Not yours');
+
+    $response = $this->handler->delete(
+        new ServerRequest('DELETE', '/api/v1/sessions/' . $this->sessionId . '/messages/' . $foreignId),
+        $this->sessionId,
+        $foreignId,
+    );
+
+    expect($response->getStatusCode())->toBe(404);
+    expect($this->storage->getMessageRow($foreignId))->not->toBeNull();
+});

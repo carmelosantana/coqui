@@ -484,6 +484,24 @@ final class LoopStore
     }
 
     /**
+     * Total tokens spent by the turns of a loop's stage tasks (same PDO).
+     */
+    public function tokensUsed(string $loopId): int
+    {
+        $stmt = $this->db->prepare(<<<'SQL'
+            SELECT COALESCE(SUM(t.total_tokens), 0)
+            FROM loop_iterations li
+            JOIN loop_stages ls ON ls.iteration_id = li.id
+            JOIN background_tasks bt ON bt.id = ls.task_id
+            JOIN turns t ON t.session_id = bt.session_id
+            WHERE li.loop_id = :loop_id
+        SQL);
+        $stmt->execute(['loop_id' => $loopId]);
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
      * Update stage status with optional result data.
      *
      * @param array<string, mixed>|null $metadata
