@@ -7,7 +7,6 @@ use CarmeloSantana\PHPAgents\Message\UserMessage;
 use CarmeloSantana\PHPAgents\Provider\OllamaProvider;
 use CarmeloSantana\PHPAgents\Provider\Stream\Finish;
 use CarmeloSantana\PHPAgents\Provider\Stream\TextDelta;
-use CoquiBot\Coqui\Exception\ProviderErrorClassifier;
 use CoquiBot\Coqui\Provider\FallbackProvider;
 use CoquiBot\Coqui\Provider\ReactHttpClientAdapter;
 use React\EventLoop\Loop;
@@ -136,27 +135,34 @@ test('an in-band error frame on an Ollama stream throws ProviderException', func
     ]);
 })->throws(ProviderException::class, 'model ran out of memory');
 
-test('an in-band error before any output follows the Anthropic error-event fallback rule', function () {
-    $error = ['message' => 'model not loaded', 'type' => 'server_error'];
+test('a transient in-band error before any output fails over to the fallback provider', function () {
     $provider = new FallbackProvider(
-        makeReactOllama([sseFrame(['error' => $error]), "data: [DONE]\n\n"]),
+        makeReactOllama([
+            sseFrame(['error' => ['message' => 'model not loaded', 'type' => 'server_error']]),
+            "data: [DONE]\n\n",
+        ]),
         [makeReactOllama(okOllamaFrames('From fallback'), 'llama3.2')],
     );
 
-    // Both providers raise ProviderException::streamError(); it carries no
-    // status, so the classifier treats them alike.
-    $anthropic = ProviderException::streamError('server_error', 'model not loaded');
-    $ollama = null;
-    try {
-        collectStreamEvents($provider);
-    } catch (ProviderException $e) {
-        $ollama = $e;
-    }
+    $text = implode('', array_map(
+        static fn(object $e): string => $e instanceof TextDelta ? $e->delta : '',
+        collectStreamEvents($provider),
+    ));
 
-    expect($ollama)->not->toBeNull()
-        ->and($ollama->getMessage())->toBe($anthropic->getMessage())
-        ->and(ProviderErrorClassifier::isRetryable($ollama))->toBe(ProviderErrorClassifier::isRetryable($anthropic));
+    expect($text)->toBe('From fallback');
 });
+
+test('an in-band caller-fault error before any output is raised, not failed over', function () {
+    $provider = new FallbackProvider(
+        makeReactOllama([
+            sseFrame(['error' => ['message' => 'messages: field required', 'type' => 'invalid_request_error']]),
+            "data: [DONE]\n\n",
+        ]),
+        [makeReactOllama(okOllamaFrames('From fallback'), 'llama3.2')],
+    );
+
+    collectStreamEvents($provider);
+})->throws(ProviderException::class, 'invalid_request_error: messages: field required');
 
 test('an in-band timeout before any output fails over to the fallback provider', function () {
     $provider = new FallbackProvider(

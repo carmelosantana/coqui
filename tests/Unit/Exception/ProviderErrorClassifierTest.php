@@ -145,3 +145,28 @@ test('php-agents streamed HTTP status exceptions classify by their status', func
     'rate limited' => [429, true, 'rate_limited'],
     'unavailable' => [503, true, 'server_error'],
 ]);
+
+test('in-band stream errors are retryable unless the type is a caller fault', function (string $type, bool $retryable, string $class) {
+    $e = \CarmeloSantana\PHPAgents\Exception\ProviderException::streamError($type, 'details 400 here');
+
+    expect(ProviderErrorClassifier::isRetryable($e))->toBe($retryable)
+        ->and(ProviderErrorClassifier::classify($e))->toBe($class);
+})->with([
+    'anthropic overloaded' => ['overloaded_error', true, 'stream_error'],
+    'anthropic api error' => ['api_error', true, 'stream_error'],
+    'openai server error' => ['server_error', true, 'stream_error'],
+    'rate limit' => ['rate_limit_error', true, 'stream_error'],
+    'untyped (ollama)' => ['error', true, 'stream_error'],
+    'invalid request' => ['invalid_request_error', false, 'bad_request'],
+    'authentication' => ['authentication_error', false, 'auth_error'],
+    'permission' => ['permission_error', false, 'auth_error'],
+    'not found' => ['not_found_error', false, 'not_found'],
+    'invalid api key' => ['invalid_api_key', false, 'auth_error'],
+]);
+
+test('other provider exceptions are not read as stream errors', function () {
+    $e = \CarmeloSantana\PHPAgents\Exception\ProviderException::chatFailed('bad schema');
+
+    expect(ProviderErrorClassifier::isRetryable($e))->toBeFalse()
+        ->and(ProviderErrorClassifier::classify($e))->toBe('unknown');
+});
