@@ -74,6 +74,10 @@ final class SessionTitleRunCommand extends Command
             return Command::SUCCESS;
         }
 
+        // The manager spawned a setsid wrapper that exits at once; record the
+        // real PID so its reap and shutdown can find this process.
+        $storage->updateSessionTitleJobStatus($jobId, 'running', ['pid' => getmypid()]);
+
         $sessionId = (string) ($job['session_id'] ?? '');
         $session = $storage->getSession($sessionId);
         if ($session === null) {
