@@ -248,24 +248,14 @@ final readonly class MessageHandler
             &$timer,
         ): void {
             try {
-                $events = $this->storage->getTurnEvents($turnProcessId, $lastEventId);
-
-                // Each coqui-internal turn event is mapped onto the closed CAP
-                // turn-stream event set (or dropped) before it reaches the wire.
-                foreach ($events as $event) {
-                    $this->writeSseEvent($stream, $event, $turnProcessId, $sessionId);
-                    $lastEventId = (int) $event['id'];
-                }
+                $this->drainTurnEvents($stream, $turnProcessId, $sessionId, $lastEventId);
 
                 // Check if the turn process has completed
                 $turnProcess = $this->storage->getTurnProcess($turnProcessId);
 
                 if ($turnProcess !== null && in_array($turnProcess['status'], ['completed', 'failed'], true)) {
-                    // Final poll to ensure all events are flushed
-                    $finalEvents = $this->storage->getTurnEvents($turnProcessId, $lastEventId);
-                    foreach ($finalEvents as $event) {
-                        $this->writeSseEvent($stream, $event, $turnProcessId, $sessionId);
-                    }
+                    // Final drain: everything the child wrote before its terminal status
+                    $this->drainTurnEvents($stream, $turnProcessId, $sessionId, $lastEventId);
 
                     if ($stream->isWritable()) {
                         $stream->end();
@@ -415,18 +405,30 @@ final readonly class MessageHandler
      */
     private function extractCompleteResult(string $turnProcessId): ?array
     {
-        // Read all events and find the last "complete" event
-        $events = $this->storage->getTurnEvents($turnProcessId, limit: 500);
-
-        for ($i = count($events) - 1; $i >= 0; $i--) {
-            if (($events[$i]['event_type'] ?? '') === 'complete') {
-                $data = $events[$i]['data'] ?? '{}';
-                $decoded = is_string($data) ? json_decode($data, true) : $data;
-                return is_array($decoded) ? $decoded : null;
-            }
+        $event = $this->storage->getLatestTurnEvent($turnProcessId, 'complete');
+        if ($event === null) {
+            return null;
         }
 
-        return null;
+        $decoded = json_decode($event['data'] ?? '{}', true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * Write every turn event after the cursor, page by page, until none are left.
+     * Each coqui-internal event is mapped onto the closed CAP turn-stream event
+     * set (or dropped) before it reaches the wire.
+     */
+    private function drainTurnEvents(ThroughStream $stream, string $turnProcessId, string $sessionId, ?int &$lastEventId): void
+    {
+        do {
+            $events = $this->storage->getTurnEvents($turnProcessId, $lastEventId);
+            foreach ($events as $event) {
+                $this->writeSseEvent($stream, $event, $turnProcessId, $sessionId);
+                $lastEventId = (int) $event['id'];
+            }
+        } while ($events !== []);
     }
 
     /**

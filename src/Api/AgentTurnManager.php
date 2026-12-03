@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace CoquiBot\Coqui\Api;
 
 use CoquiBot\Coqui\Contract\AgentTurnResult;
+use CoquiBot\Coqui\Contract\TurnStatus;
 use CoquiBot\Coqui\Storage\SessionStorage;
 use CoquiBot\Coqui\Support\ProcessSpawner;
 
@@ -106,11 +107,7 @@ final class AgentTurnManager
             return false;
         }
 
-        // The PID captured at spawn is the setsid wrapper, which exits at once;
-        // the real child leads its own process group under the PID it records.
-        $turnProcess = $this->storage->getTurnProcess($turnProcessId);
-        $childPid = is_array($turnProcess) ? (int) ($turnProcess['pid'] ?? 0) : 0;
-        $pid = $childPid > 0 ? $childPid : ($this->pids[$turnProcessId] ?? 0);
+        $pid = $this->signalPid($turnProcessId);
 
         if ($pid > 0) {
             ProcessSpawner::killProcessGroup($pid, SIGTERM);
@@ -119,6 +116,19 @@ final class AgentTurnManager
         }
 
         return true;
+    }
+
+    /**
+     * The PID to signal for a turn. The PID captured at spawn is the setsid
+     * wrapper, which exits at once; the real turn:run child leads its own
+     * process group under the PID it records.
+     */
+    private function signalPid(string $turnProcessId): int
+    {
+        $turnProcess = $this->storage->getTurnProcess($turnProcessId);
+        $childPid = is_array($turnProcess) ? (int) ($turnProcess['pid'] ?? 0) : 0;
+
+        return $childPid > 0 ? $childPid : ($this->pids[$turnProcessId] ?? 0);
     }
 
     /**
@@ -131,7 +141,7 @@ final class AgentTurnManager
     {
         foreach (array_keys($this->processes) as $turnProcessId) {
             $process = $this->processes[$turnProcessId];
-            $pid = $this->pids[$turnProcessId] ?? 0;
+            $pid = $this->signalPid($turnProcessId);
 
             ProcessSpawner::terminateGracefully($process, $pid, self::GRACEFUL_SHUTDOWN_TIMEOUT_MS);
             $this->closeProcess($turnProcessId);
@@ -227,6 +237,7 @@ final class AgentTurnManager
             ]);
 
             if ($updated) {
+                $this->storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Failed);
                 $this->storage->appendTurnEvent($turnProcessId, 'error', [
                     'message' => sprintf('Process exited with code %d', $exitCode),
                 ]);

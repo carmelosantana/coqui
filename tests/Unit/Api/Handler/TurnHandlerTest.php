@@ -328,3 +328,28 @@ test('turn handler rejects hidden sessions', function () {
         cleanupTurnHandlerFixture($fixture);
     }
 });
+test('turn handler events returns every event of a long turn', function () {
+    $fixture = createTurnHandlerFixture();
+
+    try {
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'openai/gpt-5');
+        $turnProcessId = $fixture['storage']->createTurnProcess($sessionId, 'Long turn');
+        $turnId = $fixture['storage']->createTurn($sessionId, 'Long turn', 'openai/gpt-5', $turnProcessId);
+        for ($i = 0; $i < 600; $i++) {
+            $fixture['storage']->appendTurnEvent($turnProcessId, 'text_delta', ['content' => 'x']);
+        }
+        $fixture['storage']->appendTurnEvent($turnProcessId, 'complete', ['content' => 'done']);
+
+        $response = $fixture['handler']->events(
+            new ServerRequest('GET', '/api/v1/sessions/' . $sessionId . '/turns/' . $turnId . '/events'),
+            $sessionId,
+            $turnId,
+        );
+        $body = json_decode((string) $response->getBody(), true);
+
+        expect($body['count'])->toBe(601);
+        expect($body['events'][600]['event_type'])->toBe('complete');
+    } finally {
+        cleanupTurnHandlerFixture($fixture);
+    }
+});

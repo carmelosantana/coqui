@@ -249,33 +249,20 @@ final readonly class TaskHandler
         $stream->write("event: connected\ndata: {\"task_id\":\"{$id}\"}\n\n");
 
         // Send any existing events immediately
-        $events = $this->storage->getTaskEvents($id, $sinceId);
         $lastEventId = $sinceId;
-
-        foreach ($events as $event) {
-            $this->writeEvent($stream, $event);
-            $lastEventId = (int) $event['id'];
-        }
+        $this->drainTaskEvents($stream, $id, $lastEventId);
 
         // Set up periodic polling via ReactPHP timer
         $timer = \React\EventLoop\Loop::addPeriodicTimer(1.0, function () use ($stream, $id, &$lastEventId, &$timer): void {
             try {
-                $events = $this->storage->getTaskEvents($id, $lastEventId);
-
-                foreach ($events as $event) {
-                    $this->writeEvent($stream, $event);
-                    $lastEventId = (int) $event['id'];
-                }
+                $this->drainTaskEvents($stream, $id, $lastEventId);
 
                 // Check if task is in terminal state and all events have been flushed
                 $task = $this->storage->getTask($id);
 
                 if ($task !== null && in_array($task['status'], ['completed', 'failed', 'cancelled'], true)) {
-                    // One final poll to ensure we got everything
-                    $finalEvents = $this->storage->getTaskEvents($id, $lastEventId);
-                    foreach ($finalEvents as $event) {
-                        $this->writeEvent($stream, $event);
-                    }
+                    // Final drain: everything written before the terminal status
+                    $this->drainTaskEvents($stream, $id, $lastEventId);
 
                     $stream->write("event: done\ndata: {\"status\":\"{$task['status']}\"}\n\n");
                     $stream->end();
@@ -400,6 +387,20 @@ final readonly class TaskHandler
             'status' => 'cancelling',
             'message' => 'Cancellation signal sent',
         ]);
+    }
+
+    /**
+     * Write every task event after the cursor, page by page, until none are left.
+     */
+    private function drainTaskEvents(ThroughStream $stream, string $taskId, ?int &$lastEventId): void
+    {
+        do {
+            $events = $this->storage->getTaskEvents($taskId, $lastEventId);
+            foreach ($events as $event) {
+                $this->writeEvent($stream, $event);
+                $lastEventId = (int) $event['id'];
+            }
+        } while ($events !== []);
     }
 
     /**

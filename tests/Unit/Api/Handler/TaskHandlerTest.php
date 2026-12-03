@@ -477,3 +477,29 @@ test('task handler create rejects unknown project context', function () {
         cleanupTaskHandlerFixture($fixture);
     }
 });
+test('task stream drain writes every pending event, not just one page', function () {
+    $fixture = createTaskHandlerFixture();
+
+    try {
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+        $taskId = $fixture['storage']->createTask($sessionId, 'Long task');
+        for ($i = 0; $i < 250; $i++) {
+            $fixture['storage']->appendTaskEvent($taskId, 'text_delta', ['content' => 'x']);
+        }
+
+        $stream = new \React\Stream\ThroughStream();
+        $written = '';
+        $stream->on('data', function (string $chunk) use (&$written): void {
+            $written .= $chunk;
+        });
+
+        $lastEventId = null;
+        $method = new ReflectionMethod(TaskHandler::class, 'drainTaskEvents');
+        $method->invokeArgs($fixture['handler'], [$stream, $taskId, &$lastEventId]);
+
+        expect(substr_count($written, "event: text_delta\n"))->toBe(250);
+        expect($lastEventId)->toBe(250);
+    } finally {
+        cleanupTaskHandlerFixture($fixture);
+    }
+});

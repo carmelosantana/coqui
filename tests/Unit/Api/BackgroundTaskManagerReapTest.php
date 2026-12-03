@@ -197,3 +197,44 @@ test('reap fails a task whose child died before recording a PID, after the grace
     expect($ok)->toBeTrue();
     expect(countTaskEvents($this->storage, $taskId, 'failed'))->toBe(1);
 });
+
+test('cancel signals the detached task:run child, not the exited setsid wrapper', function (string $path) {
+    $bin = $this->workspace . '/fake-coqui';
+    writeFakeTaskBin($bin, $this->autoload, $this->dbPath, 'complete_after_sentinel', $this->sentinel, $this->ready);
+    file_put_contents($this->sentinel, '1'); // the child runs until it is signalled
+
+    $manager = new BackgroundTaskManager(
+        storage: $this->storage,
+        coquiBinPath: $bin,
+        configPath: '',
+        workDir: $this->workspace,
+        workspacePath: $this->workspace,
+    );
+
+    $taskId = $this->storage->createTask($this->sessionId, 'Say PONG');
+    expect($manager->start($taskId))->toBeTrue();
+    $ready = $this->ready;
+    expect(tickTaskUntil($manager, fn() => file_exists($ready)))->toBeTrue();
+
+    $childPid = (int) ($this->storage->getTask($taskId)['pid'] ?? 0);
+    expect($childPid)->toBeGreaterThan(0)
+        ->and(\CoquiBot\Coqui\Support\ProcessSpawner::isProcessAlive($childPid))->toBeTrue();
+
+    match ($path) {
+        'cancel()' => expect($manager->cancel($taskId))->toBeTrue(),
+        'cancelling status' => $this->storage->updateTaskStatus($taskId, 'cancelling'),
+        'shutdown()' => $manager->shutdown(),
+    };
+
+    $stopped = tickTaskUntil(
+        $manager,
+        fn() => !\CoquiBot\Coqui\Support\ProcessSpawner::isProcessAlive($childPid),
+        timeoutSeconds: 5.0,
+    );
+
+    if (!$stopped) {
+        posix_kill($childPid, SIGKILL); // do not leak the fake child
+    }
+
+    expect($stopped)->toBeTrue();
+})->with(['cancel()', 'cancelling status', 'shutdown()']);

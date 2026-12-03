@@ -183,3 +183,12 @@ test('a cancelled run is recorded as a cancelled task event, not error', functio
     expect($types)->toContain('cancelled')
         ->and($types)->not->toContain('error');
 });
+
+test('agent.done is persisted as agent_done so the stream keeps done for its terminal frame', function () {
+    $this->observer->update(makeAgentStub('agent.done', 'Four.'));
+
+    $types = array_column($this->storage->getTaskEvents($this->taskId), 'event_type');
+
+    expect($types)->toContain('agent_done')
+        ->and($types)->not->toContain('done');
+});

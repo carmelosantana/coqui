@@ -42,6 +42,7 @@ use CoquiBot\Coqui\Contract\BackgroundTaskSummary;
 use CoquiBot\Coqui\Contract\CredentialResolverInterface;
 use CoquiBot\Coqui\Contract\DeferredWorkQueue;
 use CoquiBot\Coqui\Contract\QuestionResponderInterface;
+use CoquiBot\Coqui\Contract\TurnStatus;
 use CoquiBot\Coqui\Mcp\McpRuntime;
 use CoquiBot\Coqui\Memory\ConversationSummarizer;
 use CoquiBot\Coqui\Memory\MemoryExtractor;
@@ -265,6 +266,18 @@ final class AgentRunner implements AgentTurnRunnerInterface
     }
 
     /**
+     * A Stop wins over an error: the transport aborts with an error once cancelled.
+     */
+    private function resolveTurnStatus(?CancellationTokenInterface $cancellationToken, bool $failed): TurnStatus
+    {
+        if ($cancellationToken !== null && $cancellationToken->isCancelled()) {
+            return TurnStatus::Cancelled;
+        }
+
+        return $failed ? TurnStatus::Failed : TurnStatus::Completed;
+    }
+
+    /**
      * Internal implementation shared by run(), runWithObserver(), and runForTask().
      *
      * @param string[]|null $filePaths
@@ -452,6 +465,7 @@ final class AgentRunner implements AgentTurnRunnerInterface
                     durationMs: $durationMs,
                     toolsUsed: json_encode($toolsUsed, JSON_UNESCAPED_SLASHES) ?: '[]',
                     childAgentCount: $childAgentCount,
+                    status: $this->resolveTurnStatus($cancellationToken, $turnError !== null),
                 );
 
                 $pdo->commit();
@@ -610,6 +624,7 @@ final class AgentRunner implements AgentTurnRunnerInterface
                 durationMs: $durationMs,
                 toolsUsed: '[]',
                 childAgentCount: 0,
+                status: $this->resolveTurnStatus($cancellationToken, true),
             );
 
             $turnResult = new AgentTurnResult(

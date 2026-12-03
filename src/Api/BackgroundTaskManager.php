@@ -130,7 +130,7 @@ final class BackgroundTaskManager
         }
 
         if ($task['status'] === 'running' && isset($this->processes[$taskId])) {
-            $pid = $this->pids[$taskId] ?? 0;
+            $pid = $this->signalPid($taskId, $task);
 
             if ($pid > 0) {
                 ProcessSpawner::killProcessGroup($pid, SIGTERM);
@@ -145,6 +145,21 @@ final class BackgroundTaskManager
     }
 
     /**
+     * The PID to signal for a task. The PID captured at spawn is the setsid
+     * wrapper, which exits at once; the real task:run child leads its own
+     * process group under the PID it records in the task row.
+     *
+     * @param array<string, mixed>|null $task
+     */
+    private function signalPid(string $taskId, ?array $task): int
+    {
+        $wrapperPid = $this->pids[$taskId] ?? 0;
+        $childPid = is_array($task) ? (int) ($task['pid'] ?? 0) : 0;
+
+        return $childPid > 0 ? $childPid : $wrapperPid;
+    }
+
+    /**
      * Gracefully shut down all running task processes.
      *
      * Sends SIGTERM to each process group, waits up to 3s, then escalates
@@ -154,7 +169,7 @@ final class BackgroundTaskManager
     {
         foreach (array_keys($this->processes) as $taskId) {
             $process = $this->processes[$taskId];
-            $pid = $this->pids[$taskId] ?? 0;
+            $pid = $this->signalPid($taskId, $this->storage->getTask($taskId));
 
             ProcessSpawner::terminateGracefully($process, $pid, self::GRACEFUL_SHUTDOWN_TIMEOUT_MS);
             $this->closeProcess($taskId);
@@ -394,7 +409,7 @@ final class BackgroundTaskManager
             $taskId = $task['id'];
 
             if (isset($this->processes[$taskId])) {
-                $pid = $this->pids[$taskId] ?? 0;
+                $pid = $this->signalPid($taskId, $task);
 
                 if ($pid > 0) {
                     ProcessSpawner::killProcessGroup($pid, SIGTERM);
@@ -422,7 +437,7 @@ final class BackgroundTaskManager
 
         foreach ($staleTasks as $task) {
             $taskId = $task['id'];
-            $pid = $this->pids[$taskId] ?? ((int) ($task['pid'] ?? 0));
+            $pid = $this->signalPid($taskId, $task);
 
             if ($pid > 0) {
                 ProcessSpawner::killProcessGroup($pid, SIGTERM);
@@ -452,7 +467,7 @@ final class BackgroundTaskManager
         foreach ($timedOutTasks as $task) {
             $taskId = $task['id'];
             $maxSeconds = (int) ($task['max_execution_seconds'] ?? CoquiDefaults::BACKGROUND_TASK_MAX_EXECUTION_SECONDS);
-            $pid = $this->pids[$taskId] ?? ((int) ($task['pid'] ?? 0));
+            $pid = $this->signalPid($taskId, $task);
 
             if ($pid > 0) {
                 ProcessSpawner::killProcessGroup($pid, SIGTERM);

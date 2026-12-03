@@ -964,7 +964,7 @@ Send a prompt to the agent. This is the **core endpoint** for interacting with C
 
 By default, the response is a **Server-Sent Event (SSE) stream** that delivers text tokens, tool calls, tool results, and questions as the agent works, then the final turn record. Append `?stream=false` for a blocking JSON response with the full turn result.
 
-To stop a turn, close the connection (this also applies to `?stream=false`). The server sends `SIGTERM` to the turn's `turn:run` process, which stops between streamed chunks. The turn process is marked `failed` with error `Cancelled via SIGTERM`, a `cancelled` turn event is stored, and the stored `complete` result carries `error: "Cancelled"`. The `turns` row itself is still finalized with status `completed`, so check the stored events to tell a stopped turn apart.
+To stop a turn, close the connection (this also applies to `?stream=false`). The server sends `SIGTERM` to the turn's `turn:run` process, which stops between streamed chunks. The turn process is marked `failed` with error `Cancelled via SIGTERM`, a `cancelled` turn event is stored, and the stored `complete` result carries `error: "Cancelled"`. The `turns` row is finalized with status `cancelled`.
 
 **Request Body**
 
@@ -1057,7 +1057,7 @@ The `done` frame carries the turn record:
 | `iterations` | int | Model loop iterations |
 | `duration_ms` | int | End-to-end execution time |
 | `tools_used` | string[] or `null` | Unique tool names; `null` when none |
-| `status` | string | `running`, `completed`, `failed`, or `cancelled`. A finished turn currently reads `completed` even when it ended in an error or a Stop; check `response_text` or the stored events |
+| `status` | string | `running`, `completed`, `failed` (a provider failure, a thrown run, or a crashed `turn:run` process), or `cancelled` (a Stop) |
 | `created_at`, `completed_at` | string | UTC timestamps; `completed_at` may be `null` |
 | `model` | string | Omitted when unknown |
 
@@ -1487,7 +1487,7 @@ A turn from another session returns `404 turn_not_found`.
 
 Get the stored event log for a turn without the nested message payload. This is useful when the client wants to reconstruct progress UI from historical runs.
 
-These are Coqui's internal event names, not the live SSE frames. The live stream maps `text_delta` to `token` and `complete` to `done`, passes `tool_call`, `tool_result`, and `question` through in its own shape, and drops the rest (see **SSE Event Types** under `POST /api/v1/sessions/{id}/messages`). Up to 500 events are returned, oldest first. `id` is the same event number the live stream encodes as its cursor.
+These are Coqui's internal event names, not the live SSE frames. The live stream maps `text_delta` to `token` and `complete` to `done`, passes `tool_call`, `tool_result`, and `question` through in its own shape, and drops the rest (see **SSE Event Types** under `POST /api/v1/sessions/{id}/messages`). Every event of the turn is returned, oldest first. `id` is the same event number the live stream encodes as its cursor.
 
 | Event | Data | Meaning |
 |-------|------|---------|
@@ -2943,9 +2943,9 @@ event: done
 data: {"status":"completed"}
 ```
 
-Agent events are `agent_start` `{}`, `iteration` `{number}`, `reasoning` `{content}`, `text_delta` `{content}`, `tool_call` `{id, tool, arguments}`, `tool_result` `{content, success}` (content cut to 2,000 characters), `done` `{content}`, `error` `{message}`, `cancelled` `{message: "Task cancelled"}`, `child_start`, and `child_end`. The task manager adds lifecycle events such as `completed`, `failed`, `cancel_requested`, and `budget_exhausted`.
+Agent events are `agent_start` `{}`, `iteration` `{number}`, `reasoning` `{content}`, `text_delta` `{content}`, `tool_call` `{id, tool, arguments}`, `tool_result` `{content, success}` (content cut to 2,000 characters), `agent_done` `{content}`, `error` `{message}`, `cancelled` `{message: "Task cancelled"}`, `child_start`, and `child_end`. The task manager adds lifecycle events such as `completed`, `failed`, `cancel_requested`, and `budget_exhausted`.
 
-The agent's own `done {content}` frame arrives before the stream's terminal `done {status}` frame, so check for `status` to detect the end. If the server fails to read events, it sends a terminal `error` frame (`{"error": "The task event stream failed", "code": "internal_error"}`) and closes.
+`done` `{status}` is always the single terminal frame; the agent's own final text arrives earlier as `agent_done`. If the server fails to read events, it sends a terminal `error` frame (`{"error": "The task event stream failed", "code": "internal_error"}`) and closes.
 
 **Response `404`**
 
@@ -2996,7 +2996,7 @@ An empty `content` returns `400 missing_field`; more than 1 MiB returns `413 pay
 
 #### `POST /api/v1/tasks/{id}/cancel`
 
-Cancel a running or pending task. Pending tasks are cancelled immediately. For a running task the server sends `SIGTERM` to the process group it recorded at spawn, which is the short-lived `setsid` wrapper, so the worker may keep running; `cancelling` means the signal was sent, not that the task stopped. Poll `GET /tasks/{id}` for the terminal `status` rather than matching cancellation text.
+Cancel a running or pending task. Pending tasks are cancelled immediately. For a running task the server sends `SIGTERM` to the worker's process group; `cancelling` means the signal was sent, not that the task has stopped yet. Poll `GET /tasks/{id}` for the terminal `status` rather than matching cancellation text.
 
 **Response `200`**
 

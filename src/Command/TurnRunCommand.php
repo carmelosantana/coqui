@@ -10,6 +10,7 @@ use CoquiBot\Coqui\Api\ProcessCancellationToken;
 use CoquiBot\Coqui\Config\AutoApprovalPolicy;
 use CoquiBot\Coqui\Config\BootManager;
 use CoquiBot\Coqui\Contract\AgentTurnResult;
+use CoquiBot\Coqui\Contract\TurnStatus;
 use CoquiBot\Coqui\Contract\SessionType;
 use CoquiBot\Coqui\Command\WorkspaceOverrideResolver;
 use CoquiBot\Coqui\Observer\NullObserver;
@@ -234,29 +235,33 @@ final class TurnRunCommand extends Command
             }
 
             if ($cancellationToken->isCancelled()) {
-                $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
-                    'error' => 'Cancelled via SIGTERM',
-                    'result' => $turnResult->content,
-                ]);
+                // `complete` goes in before the terminal status: a stream that sees
+                // the status drains once more and must find it.
+                $storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Cancelled);
                 $storage->appendTurnEvent(
                     $turnProcessId,
                     'complete',
                     AgentTurnResult::fromError('Cancelled', $turnResult->content)->toArray(),
                 );
+                $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
+                    'error' => 'Cancelled via SIGTERM',
+                    'result' => $turnResult->content,
+                ]);
 
                 return 2;
             }
 
             if ($turnResult->error !== null) {
-                $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
-                    'error' => $turnResult->error,
-                    'result' => $turnResult->content,
-                ]);
+                $storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Failed);
                 $storage->appendTurnEvent(
                     $turnProcessId,
                     'complete',
                     AgentTurnResult::fromError($turnResult->error, $turnResult->content)->toArray(),
                 );
+                $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
+                    'error' => $turnResult->error,
+                    'result' => $turnResult->content,
+                ]);
 
                 return Command::FAILURE;
             }
@@ -274,9 +279,7 @@ final class TurnRunCommand extends Command
 
             return Command::SUCCESS;
         } catch (\Throwable $e) {
-            $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
-                'error' => $e->getMessage(),
-            ]);
+            $storage->setTurnStatusForProcess($turnProcessId, TurnStatus::Failed);
             $storage->appendTurnEvent($turnProcessId, 'error', [
                 'message' => 'Internal error',
             ]);
@@ -285,6 +288,9 @@ final class TurnRunCommand extends Command
                 'complete',
                 AgentTurnResult::fromError('Internal error')->toArray(),
             );
+            $storage->updateTurnProcessStatus($turnProcessId, 'failed', [
+                'error' => $e->getMessage(),
+            ]);
 
             return Command::FAILURE;
         }
