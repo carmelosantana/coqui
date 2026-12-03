@@ -1397,6 +1397,82 @@ test('run ends a turn cancelled mid-stream without a turn error and keeps the st
     }
 });
 
+// --- in-band stream errors (php-agents 0.22.1+: OpenAI-compatible streams throw ProviderException) ---
+
+test('run reports an in-band stream error as a Provider error turn error', function () {
+    $fixture = createAgentRunnerFixture();
+
+    $provider = new class implements ProviderInterface {
+        use \CarmeloSantana\PHPAgents\Provider\Stream\StreamsEventsFromResponses;
+
+        public function chat(array $messages, array $tools = [], array $options = []): Response
+        {
+            throw new \LogicException('not used');
+        }
+
+        public function stream(array $messages, array $tools = [], array $options = []): iterable
+        {
+            throw new \LogicException('not used');
+        }
+
+        public function streamEvents(array $messages, array $tools = [], array $options = []): iterable
+        {
+            yield new \CarmeloSantana\PHPAgents\Provider\Stream\TextDelta('Partial');
+            throw \CarmeloSantana\PHPAgents\Exception\ProviderException::streamError('server_error', 'model ran out of memory');
+        }
+
+        public function structured(array $messages, string $schema, array $options = []): mixed
+        {
+            return [];
+        }
+
+        public function models(): array
+        {
+            return [];
+        }
+
+        public function isAvailable(): bool
+        {
+            return true;
+        }
+
+        public function getModel(): string
+        {
+            return 'test/mock';
+        }
+
+        public function withModel(string $model): static
+        {
+            return $this;
+        }
+    };
+
+    try {
+        $runner = new AgentRunner(
+            roleResolver: new RoleResolver($fixture['config']),
+            config: $fixture['config'],
+            projectRoot: dirname(__DIR__, 3),
+            workspacePath: $fixture['workspacePath'],
+            storage: $fixture['storage'],
+            observer: null,
+            discovery: $fixture['discovery'],
+            blacklist: $fixture['blacklist'],
+            credentialResolver: makeTestCredentialResolver($fixture['workspacePath']),
+            providerFactory: new ProviderFactory($fixture['config']),
+            deps: new AgentRunnerDependencies(
+                providerResolver: static fn(string $model): ProviderInterface => $provider,
+            ),
+        );
+
+        $sessionId = $fixture['storage']->createSession('orchestrator', 'ollama/qwen3:latest');
+        $result = $runner->run('Do the thing', $sessionId, allowAllPolicy());
+
+        expect($result->error)->toBe('Provider error: server_error: model ran out of memory');
+    } finally {
+        cleanupAgentRunnerFixture($fixture);
+    }
+});
+
 // --- run response cap (php-agents 0.18.1: RunLimits::$maxResponseBytes defaults to 32 MiB) ---
 
 test('run stops a turn past the default 32 MiB response cap as budget exhausted', function () {
