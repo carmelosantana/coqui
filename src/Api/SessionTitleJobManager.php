@@ -19,14 +19,23 @@ final class SessionTitleJobManager
 {
     private const GRACEFUL_SHUTDOWN_TIMEOUT_MS = 3000;
 
+    /**
+     * How long a wrapper may be gone before a child that never recorded its
+     * PID is treated as dead (boot can be slow).
+     */
+    private const float CHILD_LIVENESS_GRACE_SECONDS = 10.0;
+
     /** @var array<string, resource> */
     private array $processes = [];
 
     /** @var array<string, array<int, resource>> */
     private array $pipes = [];
 
-    /** @var array<string, int> */
+    /** @var array<string, int> Wrapper PID captured at spawn */
     private array $pids = [];
+
+    /** @var array<string, float> Wall-clock time each wrapper was first seen exited */
+    private array $wrapperExitedAt = [];
 
     private ?string $lastTickAt = null;
 
@@ -38,6 +47,7 @@ final class SessionTitleJobManager
         private readonly string $workspacePath = '',
         private readonly int $maxConcurrent = 2,
         private readonly bool $unsafeMode = false,
+        private readonly float $childLivenessGraceSeconds = self::CHILD_LIVENESS_GRACE_SECONDS,
     ) {}
 
     public function tick(): void
@@ -51,7 +61,7 @@ final class SessionTitleJobManager
     {
         foreach (array_keys($this->processes) as $jobId) {
             $process = $this->processes[$jobId];
-            $pid = $this->pids[$jobId] ?? 0;
+            $pid = $this->signalPid($jobId, $this->storage->getSessionTitleJob($jobId));
 
             ProcessSpawner::terminateGracefully($process, $pid, self::GRACEFUL_SHUTDOWN_TIMEOUT_MS);
             $this->closeProcess($jobId);
@@ -73,6 +83,11 @@ final class SessionTitleJobManager
         return $this->lastTickAt;
     }
 
+    /**
+     * The tracked handle is the `setsid --fork` wrapper, which exits almost at
+     * once, so its exit says nothing about the job. Consult the job row and the
+     * PID the child records before failing anything.
+     */
     private function reapFinishedProcesses(): void
     {
         foreach ($this->processes as $jobId => $process) {
@@ -80,6 +95,29 @@ final class SessionTitleJobManager
 
             if ($status['running']) {
                 continue;
+            }
+
+            $job = $this->storage->getSessionTitleJob($jobId);
+            $dbStatus = is_array($job) ? (string) ($job['status'] ?? '') : '';
+
+            if ($dbStatus === 'completed' || $dbStatus === 'failed') {
+                $this->closeProcess($jobId);
+                continue;
+            }
+
+            $wrapperPid = $this->pids[$jobId] ?? 0;
+            $childPid = is_array($job) ? (int) ($job['pid'] ?? 0) : 0;
+            $childPidRecorded = $childPid > 0 && $childPid !== $wrapperPid;
+
+            if ($childPidRecorded && ProcessSpawner::isProcessAlive($childPid)) {
+                continue;
+            }
+
+            if (!$childPidRecorded) {
+                $firstSeen = $this->wrapperExitedAt[$jobId] ??= microtime(true);
+                if ((microtime(true) - $firstSeen) < $this->childLivenessGraceSeconds) {
+                    continue;
+                }
             }
 
             $exitCode = $status['exitcode'];
@@ -98,6 +136,18 @@ final class SessionTitleJobManager
                 ['error' => sprintf('Exit code %d: %s', $exitCode, $error)],
             );
         }
+    }
+
+    /**
+     * The PID to signal: the child's own recorded PID, else the wrapper's.
+     *
+     * @param array<string, mixed>|null $job
+     */
+    private function signalPid(string $jobId, ?array $job): int
+    {
+        $childPid = is_array($job) ? (int) ($job['pid'] ?? 0) : 0;
+
+        return $childPid > 0 ? $childPid : ($this->pids[$jobId] ?? 0);
     }
 
     private function startPendingJobs(): void
@@ -174,6 +224,6 @@ final class SessionTitleJobManager
             unset($this->processes[$jobId]);
         }
 
-        unset($this->pids[$jobId]);
+        unset($this->pids[$jobId], $this->wrapperExitedAt[$jobId]);
     }
 }

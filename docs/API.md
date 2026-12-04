@@ -1183,6 +1183,8 @@ API response: Invalid API key
 
 The provider message is redacted and length-bounded. For a 5xx the body is not read, so only the status line appears. A `429`, a 5xx, or a network failure first fails over to the configured fallback models; the error reaches the client only when no fallback succeeds.
 
+A provider can also report an error inside a stream that already returned `200`. That turn error reads `Provider error: <type>: <message>`, for example `Provider error: overloaded_error: Overloaded`. If no output has streamed yet, it fails over too, unless the type blames the request (`invalid_request_error`, `authentication_error`, `permission_error`, `invalid_api_key`, `not_found_error`). Once output has streamed, it ends the turn without failing over.
+
 Clients see it in the blocking body's `error`, in the stored `complete` and `error` turn events, and in the turn record's `response_text` (including the SSE `done` frame).
 
 **Group session turn routing**
