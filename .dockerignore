@@ -49,3 +49,6 @@ Dockerfile
 # OS files
 .DS_Store
 Thumbs.db
+
+# Historical design and planning notes
+docs/superpowers/

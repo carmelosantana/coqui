@@ -1,0 +1,50 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+function send(array $data): void
+{
+    echo json_encode($data, JSON_THROW_ON_ERROR), "\n";
+}
+
+$reads = 0;
+while ($line = fgets(STDIN)) {
+    file_put_contents(getenv('HOME') . '/events', $line, FILE_APPEND);
+    $request = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+    $id = $request['id'] ?? null;
+    switch ($request['method'] ?? '') {
+        case 'initialize':
+            send(['id' => $id, 'result' => ['userAgent' => 'fixture']]);
+            break;
+        case 'account/read':
+            if (getenv('SWITCH_ACCOUNT') && ++$reads > 1) {
+                putenv('ACCOUNT=apiKey');
+            }
+            send(['id' => $id, 'result' => ['account' => ['type' => getenv('ACCOUNT') ?: 'chatgpt']]]);
+            break;
+        case 'thread/start':
+        case 'thread/resume':
+            send(['id' => $id, 'result' => ['thread' => ['id' => 'thread-a']]]);
+            break;
+        case 'turn/start':
+            send(['id' => $id, 'result' => ['turn' => ['id' => 'turn-a']]]);
+            $params = ['threadId' => 'thread-a', 'turnId' => 'turn-a'];
+            send(['method' => 'item/tool/call', 'id' => 91, 'params' => $params + [
+                'tool' => 'read_file', 'arguments' => ['path' => 'note.txt'],
+            ]]);
+            send(['method' => 'item/tool/call', 'id' => 92, 'params' => $params + [
+                'tool' => 'delete_file', 'arguments' => ['path' => 'note.txt'],
+            ]]);
+            break;
+        case '':
+            if ($id === 92) {
+                send(['method' => 'item/completed', 'params' => $params + [
+                    'item' => ['type' => 'agentMessage', 'text' => 'answer'],
+                ]]);
+                send(['method' => 'turn/completed', 'params' => [
+                    'threadId' => 'thread-a', 'turn' => ['id' => 'turn-a', 'status' => 'completed'],
+                ]]);
+            }
+    }
+}

@@ -27,10 +27,10 @@ function readAuditRow(SessionStorage $storage, string $id): array
 test('logAudit never persists a secret present in exec arguments', function (): void {
     $dbPath = auditRedactionDb();
     $redactor = new AuditRedactor(fakeCredentials(['GITHUB_TOKEN' => 'supersecretvalue123']));
-    $storage = new SessionStorage($dbPath, null, auditRedactor: $redactor);
+    $storage = new SessionStorage($dbPath, auditRedactor: $redactor);
 
     try {
-        $sessionId = $storage->createSession('orchestrator', 'test/model');
+        $sessionId = $storage->createSession('test/model');
 
         $id = $storage->logAudit(
             sessionId: $sessionId,
@@ -53,10 +53,10 @@ test('logAudit never persists a secret present in exec arguments', function (): 
 test('logAudit redacts the reason field, which carries question prompts', function (): void {
     $dbPath = auditRedactionDb();
     $redactor = new AuditRedactor(fakeCredentials(['TOKEN' => 'prompt-secret-xyz']));
-    $storage = new SessionStorage($dbPath, null, auditRedactor: $redactor);
+    $storage = new SessionStorage($dbPath, auditRedactor: $redactor);
 
     try {
-        $sessionId = $storage->createSession('orchestrator', 'test/model');
+        $sessionId = $storage->createSession('test/model');
 
         $id = $storage->logAudit(
             sessionId: $sessionId,
@@ -91,10 +91,10 @@ test('a throwing redactor is fail-closed and never writes raw arguments', functi
         }
     };
 
-    $storage = new SessionStorage($dbPath, null, auditRedactor: $exploding);
+    $storage = new SessionStorage($dbPath, auditRedactor: $exploding);
 
     try {
-        $sessionId = $storage->createSession('orchestrator', 'test/model');
+        $sessionId = $storage->createSession('test/model');
 
         $id = $storage->logAudit(
             sessionId: $sessionId,
@@ -117,10 +117,10 @@ test('a throwing redactor is fail-closed and never writes raw arguments', functi
 
 test('unencodable arguments are fail-closed rather than written empty', function (): void {
     $dbPath = auditRedactionDb();
-    $storage = new SessionStorage($dbPath, null, auditRedactor: new AuditRedactor());
+    $storage = new SessionStorage($dbPath, auditRedactor: new AuditRedactor());
 
     try {
-        $sessionId = $storage->createSession('orchestrator', 'test/model');
+        $sessionId = $storage->createSession('test/model');
 
         // Invalid UTF-8 makes json_encode fail.
         $id = $storage->logAudit(
@@ -144,7 +144,7 @@ test('storage without a redactor still writes valid rows', function (): void {
     $storage = new SessionStorage($dbPath);
 
     try {
-        $sessionId = $storage->createSession('orchestrator', 'test/model');
+        $sessionId = $storage->createSession('test/model');
         $id = $storage->logAudit($sessionId, 'exec', ['command' => 'echo hi'], 'auto_approved');
 
         expect(readAuditRow($storage, $id)['arguments'])->toBe('{"command":"echo hi"}');
@@ -190,10 +190,10 @@ test('a real redactor over a throwing resolver is fail-closed end to end', funct
         }
     };
 
-    $storage = new SessionStorage($dbPath, null, auditRedactor: new AuditRedactor($throwingResolver));
+    $storage = new SessionStorage($dbPath, auditRedactor: new AuditRedactor($throwingResolver));
 
     try {
-        $sessionId = $storage->createSession('orchestrator', 'test/model');
+        $sessionId = $storage->createSession('test/model');
 
         $id = $storage->logAudit(
             sessionId: $sessionId,

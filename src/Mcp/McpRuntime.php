@@ -9,11 +9,6 @@ use CoquiBot\Coqui\Mcp\Config\McpConfig;
 use CoquiBot\Coqui\Mcp\Support\McpServerPolicy;
 use CoquiBot\Coqui\Mcp\Support\ServerLoadingModeStore;
 
-/**
- * Per-context MCP runtime: builds the engine + management service once and
- * shares it across the agent (per-server tool exposure), the HTTP API, and the
- * optional management toolkit.
- */
 final class McpRuntime
 {
     private ?McpOAuthInterface $oauth = null;
@@ -31,7 +26,6 @@ final class McpRuntime
     public static function fromWorkspace(string $workspacePath, ?callable $configGet = null): self
     {
         $config = new McpConfig($workspacePath);
-        $manager = new McpServerManager($config);
         $loadingStore = new ServerLoadingModeStore($workspacePath);
         $policy = $configGet === null
             ? null
@@ -40,6 +34,7 @@ final class McpRuntime
                 $configGet('agents.defaults.mcp.deniedStdioCommands'),
             );
 
+        $manager = new McpServerManager($config, policy: $policy);
         return new self($config, $manager, $loadingStore, $policy);
     }
 

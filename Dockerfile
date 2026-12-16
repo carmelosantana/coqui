@@ -1,10 +1,10 @@
 ###############################################################################
 # Coqui — PHP 8.4 CLI Image
 #
-# Personal operating system — PHP 8.4 CLI + extensions + Composer
+# Terminal agent harness — PHP 8.4 CLI + extensions + Composer
 #
 # Usage:
-#   docker compose run --rm coqui            # launcher-managed REPL + API
+#   docker compose run --rm coqui            # REPL (select a provider with -m)
 #   docker compose run --rm coqui --help     # CLI help
 ###############################################################################
 
@@ -108,9 +108,6 @@ RUN mkdir -p /app/workspace \
 COPY --chown=coqui:coqui composer.json composer.lock /app/
 
 USER coqui
-
-# Resolve production dependencies without the dev lockfile, matching release builds.
-RUN rm -f /app/composer.lock
 
 RUN composer install \
     --no-dev \

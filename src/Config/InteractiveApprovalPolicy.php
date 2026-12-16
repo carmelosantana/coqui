@@ -68,6 +68,7 @@ final class InteractiveApprovalPolicy implements ToolExecutionPolicyInterface
         }
 
         if (!$this->requiresApproval($toolName, $arguments)) {
+            $this->log($toolName, $arguments, 'allowed');
             return true;
         }
 

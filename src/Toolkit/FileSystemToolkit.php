@@ -47,6 +47,7 @@ final class FileSystemToolkit implements ToolkitInterface
         array $allowedPaths = [],
         private readonly ?EditHistory $history = null,
         private readonly int $retentionDays = CoquiDefaults::EDIT_HISTORY_RETENTION_DAYS,
+        private readonly bool $extendedEdits = true,
     ) {
         $this->fs = new FileSystemOperations($workspacePath, $allowedPaths);
     }
@@ -68,6 +69,9 @@ final class FileSystemToolkit implements ToolkitInterface
 
         // Write tools
         $tools[] = $this->writeFileTool();
+        if (!$this->extendedEdits) {
+            return [...$tools, $this->replaceInFileTool(), $this->deleteFileTool()];
+        }
         $tools[] = $this->createDirTool();
         $tools[] = $this->deleteFileTool();
         $tools[] = $this->copyTool();

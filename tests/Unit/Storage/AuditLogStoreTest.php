@@ -21,7 +21,7 @@ test('query returns rows newest first with turn_id and decoded arguments', funct
     $f = auditStoreFixture();
 
     try {
-        $sessionId = $f['storage']->createSession('orchestrator', 'test/model');
+        $sessionId = $f['storage']->createSession('test/model');
         $turnId = $f['storage']->createTurn($sessionId, 'do the thing');
 
         $f['storage']->logAudit($sessionId, 'exec', ['command' => 'echo one'], 'auto_approved', null, $turnId);
@@ -43,8 +43,8 @@ test('filters by session, tool, and action', function (): void {
     $f = auditStoreFixture();
 
     try {
-        $a = $f['storage']->createSession('orchestrator', 'test/model');
-        $b = $f['storage']->createSession('orchestrator', 'test/model');
+        $a = $f['storage']->createSession('test/model');
+        $b = $f['storage']->createSession('test/model');
 
         $f['storage']->logAudit($a, 'exec', ['command' => 'one'], 'auto_approved');
         $f['storage']->logAudit($a, 'exec', ['command' => 'two'], 'blocked');
@@ -64,7 +64,7 @@ test('pagination is deterministic across pages with identical timestamps', funct
     $f = auditStoreFixture();
 
     try {
-        $sessionId = $f['storage']->createSession('orchestrator', 'test/model');
+        $sessionId = $f['storage']->createSession('test/model');
         for ($i = 0; $i < 10; $i++) {
             $f['storage']->logAudit($sessionId, 'exec', ['n' => $i], 'auto_approved');
         }
@@ -96,7 +96,7 @@ test('count ignores limit and offset but honours filters', function (): void {
     $f = auditStoreFixture();
 
     try {
-        $sessionId = $f['storage']->createSession('orchestrator', 'test/model');
+        $sessionId = $f['storage']->createSession('test/model');
         for ($i = 0; $i < 5; $i++) {
             $f['storage']->logAudit($sessionId, 'exec', ['n' => $i], 'auto_approved');
         }
@@ -114,7 +114,7 @@ test('a row with undecodable arguments falls back rather than throwing', functio
     $f = auditStoreFixture();
 
     try {
-        $sessionId = $f['storage']->createSession('orchestrator', 'test/model');
+        $sessionId = $f['storage']->createSession('test/model');
         $id = $f['storage']->logAudit($sessionId, 'exec', ['ok' => true], 'auto_approved');
 
         $f['storage']->getPdo()
@@ -148,7 +148,7 @@ test('fromParams accepts ISO-8601 boundaries and applies inclusive/exclusive sem
     $f = auditStoreFixture();
 
     try {
-        $sessionId = $f['storage']->createSession('orchestrator', 'test/model');
+        $sessionId = $f['storage']->createSession('test/model');
         $id = $f['storage']->logAudit($sessionId, 'exec', ['n' => 1], 'auto_approved');
 
         $stmt = $f['storage']->getPdo()->prepare('SELECT created_at FROM audit_log WHERE id = :id');

@@ -23,3 +23,17 @@ it('exposes one server toolkit per enabled server', function (): void {
     expect($toolkits)->toHaveCount(1);
     expect($toolkits[0])->toBeInstanceOf(McpServerToolkit::class);
 });
+
+it('applies the stdio policy at connection time to saved servers', function () {
+    $workspace = sys_get_temp_dir() . '/mcp-policy-' . bin2hex(random_bytes(6));
+    try {
+        $runtime = McpRuntime::fromWorkspace($workspace,
+            fn ($key) => str_ends_with($key, '.deniedStdioCommands') ? [['coqui-test-unavailable']] : []);
+        $runtime->config()->addServer('sample', ['command' => 'coqui-test-unavailable']);
+        $runtime->config()->save();
+        expect(fn () => $runtime->manager()->connectServer('sample'))
+            ->toThrow(InvalidArgumentException::class, 'blocked by policy');
+    } finally {
+        cleanupTestTree($workspace);
+    }
+});
