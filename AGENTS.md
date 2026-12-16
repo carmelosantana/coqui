@@ -10,7 +10,7 @@ Coqui is a terminal-first PHP agent harness. Keep launch fast, provider selectio
 - Send tool definitions and conversation only. [ToolOnlyProvider](src/Provider/ToolOnlyProvider.php) removes the system message inserted by php-agents. Test the actual provider boundary. Avoid injecting roles, memory, toolkit guidelines or hidden user messages.
 - [SessionStorage](src/Storage/SessionStorage.php) owns local sessions, turn status and retry IDs. Preserve earlier chat history and leave legacy databases intact.
 - Keep the [HTTP API](docs/API.md) optional. [TurnWorker](src/Agent/TurnWorker.php) runs accepted turns and read-only children. Serialize turns per session. A child must never block a new parent turn or spawn more children.
-- Keep writes, shell, automatic memory, personas and extensibility opt-in. Enabled tools run without approval prompts or audit logging. Preserve the catastrophic blacklist, shell restrictions and filesystem sandbox across providers.
+- Main sessions run as the current OS user by default. Keep PHP and shell under one `exec` definition, with no approvals or tool audit. Retain credential wrappers and the catastrophic command check. Never retry a sandbox request on the host. Automatic memory, personas and extensions remain opt-in.
 
 ## Development
 

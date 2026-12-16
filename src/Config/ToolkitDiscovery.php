@@ -10,6 +10,7 @@ use CarmeloSantana\PHPAgents\Contract\PackageEventListenerInterface;
 use CarmeloSantana\PHPAgents\Contract\ToolkitInterface;
 use CoquiBot\Coqui\Contract\CoquiDefaults;
 use CoquiBot\Coqui\Contract\ToolkitVisibility;
+use CoquiBot\Coqui\Tool\CredentialGuardToolkit;
 
 /**
  * Discovers and registers ToolkitInterface implementations from installed composer packages.
@@ -302,18 +303,23 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
                 }
             }
 
-
+            $manifest = "/vendor/$packageName/composer.json";
+            $requirements = CredentialGuardToolkit::requirements(
+                is_file($this->workspacePath . $manifest) ? $this->workspacePath . $manifest : $this->projectRoot . $manifest,
+            );
             foreach ($classes as $className) {
-                $toolkit = $this->tryInstantiate($className, [
+                $factory = fn () => $this->tryInstantiate($className, [
                     ...$context,
                     'workspacePath' => $this->workspacePath,
                     'childMode' => $childMode,
                     'packageName' => $packageName,
                 ]);
+                $toolkit = $requirements
+                    ? new CredentialGuardToolkit($factory, $this->workspacePath, $requirements)
+                    : $factory();
                 if ($toolkit === null) {
                     continue;
                 }
-
                 $result[] = ['package' => $packageName, 'toolkit' => $toolkit];
             }
         }
@@ -573,14 +579,8 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
             }
 
             return null;
-        } catch (\Throwable $e) {
-            error_log(sprintf(
-                '[ToolkitDiscovery] Failed to instantiate %s: %s in %s:%d',
-                $className,
-                $e->getMessage(),
-                $e->getFile(),
-                $e->getLine(),
-            ));
+        } catch (\Throwable) {
+            error_log("[ToolkitDiscovery] Failed to instantiate $className");
             return null;
         }
     }

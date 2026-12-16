@@ -40,9 +40,9 @@ function installFakeCodex(string $dir): void
     file_put_contents($dir . '/ws/note.txt', 'local note');
 }
 
-it('runs Codex with tool schemas, omits unrequested write access, and resumes the same thread', function () {
+it('honors an explicit sandbox on Codex start and resume', function () {
     installFakeCodex($this->dir);
-    $args = ['--workspace', 'ws', '-p', 'hello', '-f', 'json'];
+    $args = ['--sandbox', '--workspace', 'ws', '-p', 'hello', '-f', 'json'];
     [$exit, $out, $err] = runCoqui($args, $this->dir);
     expect($exit)->toBe(0, $err)->and($out)->toBeJson();
     $response = json_decode($out, true);
@@ -54,13 +54,15 @@ it('runs Codex with tool schemas, omits unrequested write access, and resumes th
         ->and($params['sandbox'])->toBe('read-only')
         ->and($params['environments'])->toBe([])
         ->and(array_column($params['dynamicTools'], 'name'))->toContain('read_file')
-        ->not->toContain('delete_file', 'exec')
+        ->not->toContain('delete_file')
         ->and($events[4]['params']['input'])->toBe([['type' => 'text', 'text' => 'hello']])
         ->and($events[5]['result']['contentItems'][0]['text'])->toContain('local note')
         ->and($events[6]['result']['success'])->toBeFalse()
         ->and($this->dir . '/ws/note.txt')->toBeFile();
     [$exit, , $err] = runCoqui([...$args, '-s', $response['session']], $this->dir);
     expect($exit)->toBe(0, $err)->and(file_get_contents($this->dir . '/events'))->toContain('thread/resume');
+    $events = array_map(fn ($s) => json_decode($s, true), file($this->dir . '/events'));
+    expect($events[10]['params']['sandbox'])->toBe('read-only');
 });
 
 it('refuses metered Codex accounts before starting a thread', function () {
@@ -172,4 +174,17 @@ it('lists tools without creating placeholder sessions and respects disabled dele
     $db = new CoquiBot\Coqui\Storage\SessionStorage($this->dir . '/ws/data/chat.db');
     expect($exit)->toBe(0)->and($out)->toContain('read_file')->not->toContain('spawn_agent', 'agent_status')
         ->and($db->sessions())->toBe([]);
+});
+
+it('starts Codex in host mode and executes an enabled tool without approval', function () {
+    installFakeCodex($this->dir);
+    [$exit, , $err] = runCoqui(['--workspace', 'ws', '-p', 'hello'], $this->dir);
+    expect($exit)->toBe(0, $err);
+    $events = array_map(fn ($s) => json_decode($s, true), file($this->dir . '/events'));
+    $params = $events[3]['params'];
+    expect($params['sandbox'])->toBe('danger-full-access')
+        ->and($params['approvalPolicy'])->toBe('never')
+        ->and(array_column($params['dynamicTools'], 'name'))->toContain('exec', 'write_file')
+        ->and($events[6]['result']['success'])->toBeTrue()
+        ->and($this->dir . '/ws/note.txt')->not->toBeFile();
 });

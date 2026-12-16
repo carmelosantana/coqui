@@ -23,7 +23,7 @@ final class CodexSession
     public readonly string $threadId;
 
     /** @param array<string, ToolInterface> $tools */
-    public function __construct(string $workspace, string $model, private readonly array $tools, ?string $threadId)
+    public function __construct(string $workspace, string $model, private readonly array $tools, ?string $threadId, bool $sandbox)
     {
         $process = proc_open([
             'codex', 'app-server', '--stdio',
@@ -43,7 +43,7 @@ final class CodexSession
             $this->send(['method' => 'initialized']);
             $this->requireChatGPT();
             $params = [
-                'cwd' => $workspace, 'sandbox' => 'read-only', 'approvalPolicy' => 'never',
+                'cwd' => $workspace, 'sandbox' => $sandbox ? 'read-only' : 'danger-full-access', 'approvalPolicy' => 'never',
                 'modelProvider' => 'openai',
             ];
             if ($model !== 'default') {

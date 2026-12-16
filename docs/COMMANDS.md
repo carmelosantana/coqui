@@ -19,6 +19,7 @@ Run `bin/coqui` for the REPL. `run` and `--repl-only` are accepted as the first 
 | `-s ID`, `--session ID` | Resume in the same workspace using the saved model. A missing ID fails. `--new` is the default and conflicts with `--session`. |
 | `-m PROVIDER/MODEL`, `--model PROVIDER/MODEL` | Select a model for a new conversation. |
 | `--workdir DIR`, `-c FILE`, `--config FILE`, `--workspace DIR` | Select [configuration and workspace](CONFIGURATION.md). |
+| `--sandbox` | Force [read-only operation](TOOLKITS.md#request-a-sandbox) for this REPL or one-shot invocation. Pass again when resuming a session. |
 | `bin/coqui api` | Start the [local HTTP API](API.md). Requires `COQUI_API_KEY`. |
 
 ## Background agents

@@ -5,7 +5,7 @@ description: "Connect a frontend to a workspace, retry messages and follow child
 
 # Local chat API
 
-Start the server explicitly in a trusted directory. This single-user interface uses PHP's built-in HTTP server on `127.0.0.1:3300`. Keep it on your machine. Anyone with the bearer key can read conversations and run the workspace's enabled tools as you.
+Start the server explicitly in a trusted directory. This single-user interface uses PHP's built-in HTTP server on `127.0.0.1:3300`. Keep it on your machine. **The default bearer key grants access to conversations and to PHP, shell and file edits as the server user, including outside the workspace.** To force [read-only execution](TOOLKITS.md#request-a-sandbox), set `tools.sandbox` to `true` in the server config. Clients cannot override that setting.
 
 ```sh
 export COQUI_API_KEY="$(php -r 'echo bin2hex(random_bytes(32));')"

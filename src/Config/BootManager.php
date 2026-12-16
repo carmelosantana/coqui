@@ -40,24 +40,20 @@ final class BootManager
             $mounts->initialize();
         }
         $allowed = $mounts->allowedPaths();
-        $write = !$child && $config->get('tools.write') === true;
+        $sandbox = $child || $config->get('tools.sandbox') === true;
+        $write = !$sandbox && $config->get('tools.write', true) === true;
         $kits = [
             new FileSystemToolkit(
                 $path,
                 readOnly: !$write,
                 allowedPaths: $allowed,
-                history: $write ? new EditHistory($path . '/data') : null,
+                sandbox: $sandbox,
+                history: $write && $config->get('tools.extendedEdits') === true ? new EditHistory($path . '/data') : null,
                 extendedEdits: $config->get('tools.extendedEdits') === true,
             ),
         ];
-        if (!$child && $config->get('tools.shell') === true) {
-            $kits[] = new ShellToolkit(
-                $path,
-                ShellConfigResolver::resolveAllowed($config),
-                ShellConfigResolver::resolveDenied($config),
-                rootPath: $path,
-                allowedPaths: $allowed,
-            );
+        if (!$child && $config->get('tools.shell', true) === true) {
+            $kits[] = new ShellToolkit($path, sandbox: $sandbox);
         }
         $visibility = new ToolkitVisibilityRegistry($path);
         if (!$child && $config->get('tools.memory') === true
@@ -67,7 +63,7 @@ final class BootManager
         if (!$child && $config->get('tools.personas') === true) {
             $kits[] = new PersonaToolkit($path);
         }
-        if (!$child && $config->get('tools.packages') === true) {
+        if (!$sandbox && $config->get('tools.packages') === true) {
             (new WorkspaceComposerManager($path))->loadAutoloader();
             $discovery = new ToolkitDiscovery(dirname(__DIR__, 2), $path, $visibility);
             foreach ($discovery->instantiateRegisteredGrouped(context: ['config' => $config]) as $entry) {
@@ -76,7 +72,7 @@ final class BootManager
                 }
             }
         }
-        if (!$child && $config->get('tools.mcp') === true) {
+        if (!$sandbox && $config->get('tools.mcp') === true) {
             $mcp = McpRuntime::fromWorkspace($path, $config->get(...));
             $mcp->connectEnabled();
             if ($errors = $mcp->manager()->errors()) {

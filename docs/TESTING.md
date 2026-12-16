@@ -13,7 +13,7 @@ composer analyse
 shellcheck scripts/build.sh scripts/ci-test.sh
 ```
 
-The default suite runs offline. [RootsTest](../tests/Integration/RootsTest.php) uses a fake Codex process for account checks, schema transfer, tool results, thread resume and concurrent child sessions. [API tests](../tests/Integration/ApiTest.php) start a loopback server and exercise retries, polling and sign-in failure. [Toolkit tests](../tests/Integration/OptionalToolkitsTest.php) exercise opt-in memory and personas. [ToolOnlyTest](../tests/Integration/ToolOnlyTest.php) inspects messages at the native provider boundary.
+The default suite runs offline. [Host tool tests](../tests/Integration/HostToolsTest.php) exercise PHP reloads, host paths and a fake sandbox that fails. [Package tests](../tests/Unit/Config/ToolkitDiscoveryTest.php) check missing credentials, redaction and rotation. [RootsTest](../tests/Integration/RootsTest.php) uses a fake Codex process for account checks, schema transfer, tool results, thread resume and concurrent child sessions. [API tests](../tests/Integration/ApiTest.php) start a loopback server and exercise retries, polling and sign-in failure. [Toolkit tests](../tests/Integration/OptionalToolkitsTest.php) exercise opt-in memory and personas. [ToolOnlyTest](../tests/Integration/ToolOnlyTest.php) inspects messages at the native provider boundary.
 
 ## Live ChatGPT smoke test
 

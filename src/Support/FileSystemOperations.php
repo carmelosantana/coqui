@@ -13,8 +13,8 @@ use CoquiBot\Coqui\Contract\CoquiDefaults;
  * Combines the path resolution logic from php-agents' FilesystemToolkit (mount-aware
  * sandbox) with the atomic write and EOL detection from the code-edit toolkit.
  *
- * All file operations go through resolvePath() to prevent directory traversal.
- * Write operations additionally check mount read-only status.
+ * Host mode uses the workspace as the initial directory.
+ * Sandboxed operations additionally check mount read-only status.
  */
 final readonly class FileSystemOperations
 {
@@ -29,6 +29,7 @@ final readonly class FileSystemOperations
     public function __construct(
         private string $rootPath,
         private array $allowedPaths = [],
+        private bool $sandbox = true,
     ) {
         $real = realpath($this->rootPath);
         $this->realRoot = $this->normalizePath($real !== false ? $real : $this->rootPath);
@@ -487,6 +488,9 @@ final readonly class FileSystemOperations
      */
     public function resolvePath(string $relativePath): string
     {
+        if (!$this->sandbox) {
+            return $this->isAbsolutePath($relativePath) ? $relativePath : $this->realRoot . '/' . $relativePath;
+        }
         $normalized = $this->normalizePath($relativePath);
 
         // Absolute path — validate directly against sandbox boundaries
@@ -602,6 +606,15 @@ final readonly class FileSystemOperations
      */
     public function resolveGlob(string $pattern): array
     {
+        if (!$this->sandbox && ($this->isAbsolutePath($pattern) || str_starts_with($pattern, '../'))) {
+            $absolute = $this->resolvePath($pattern);
+            if (!str_contains($absolute, '**')) {
+                return glob($absolute, GLOB_NOSORT | GLOB_BRACE) ?: [];
+            }
+            $prefix = substr($absolute, 0, strcspn($absolute, '*?[{'));
+            $base = str_ends_with($prefix, '/') ? rtrim($prefix, '/') ?: '/' : dirname($prefix);
+            return $this->resolveGlobRecursive($absolute, $base);
+        }
         $pattern = ltrim($pattern, "/\\");
 
         // If the pattern contains **, use recursive matching
@@ -627,7 +640,7 @@ final readonly class FileSystemOperations
      *
      * @return string[] Matching absolute paths, capped at MAX_GLOB_RESULTS.
      */
-    private function resolveGlobRecursive(string $pattern): array
+    private function resolveGlobRecursive(string $pattern, ?string $base = null): array
     {
         $matches = [];
         $searchRoots = [$this->normalizePath($this->rootPath)];
@@ -637,7 +650,7 @@ final readonly class FileSystemOperations
             $searchRoots[] = $this->normalizePath($allowed['realPath']);
         }
 
-        foreach ($searchRoots as $searchRoot) {
+        foreach ($base === null ? $searchRoots : [$base] as $searchRoot) {
             if (!is_dir($searchRoot)) {
                 continue;
             }
@@ -646,7 +659,7 @@ final readonly class FileSystemOperations
                 $iterator = new \RecursiveIteratorIterator(
                     new \RecursiveDirectoryIterator(
                         $searchRoot,
-                        \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::FOLLOW_SYMLINKS,
+                        \FilesystemIterator::SKIP_DOTS,
                     ),
                     \RecursiveIteratorIterator::SELF_FIRST,
                 );
@@ -660,7 +673,7 @@ final readonly class FileSystemOperations
                 }
 
                 $absolutePath = $file->getPathname();
-                $relativePath = $this->makeRelative($absolutePath);
+                $relativePath = $base === null ? $this->makeRelative($absolutePath) : $absolutePath;
 
                 if (fnmatch($pattern, $relativePath, FNM_PATHNAME)) {
                     if ($this->isWithinSandbox($absolutePath)) {
@@ -685,7 +698,7 @@ final readonly class FileSystemOperations
 
         $real = $this->normalizePath($real);
 
-        return str_starts_with($real, $this->realRoot) || $this->isUnderAllowedPath($real);
+        return !$this->sandbox || $this->isWithinBasePath($real, $this->realRoot) || $this->isUnderAllowedPath($real);
     }
 
     /**
@@ -793,7 +806,7 @@ final readonly class FileSystemOperations
      */
     private function guardReadOnly(string $absolutePath, string $displayPath): void
     {
-        if ($this->isReadOnlyMountPath($absolutePath)) {
+        if ($this->sandbox && $this->isReadOnlyMountPath($absolutePath)) {
             throw FileSystemException::readOnlyMount($displayPath);
         }
     }

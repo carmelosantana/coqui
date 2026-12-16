@@ -73,7 +73,10 @@ final class AgentRunner
 
         if (str_starts_with($model, 'codex/')) {
             if ($this->codex === null || $this->codex->threadId !== $row['thread_id']) {
-                $this->codex = new CodexSession($this->workspace, substr($model, 6), $this->tools($session), $row['thread_id']);
+                $this->codex = new CodexSession(
+                    $this->workspace, substr($model, 6), $this->tools($session), $row['thread_id'],
+                    sandbox: $row['parent_id'] !== null || $this->config->get('tools.sandbox') === true,
+                );
             } else {
                 $this->codex->requireChatGPT();
             }

@@ -19,7 +19,8 @@ final class RunCommand extends Command
     protected function configure(): void
     {
         $this->addOption('workdir', null, InputOption::VALUE_REQUIRED, 'Directory for config and relative workspace paths', getcwd() ?: '.')
-            ->addOption('workspace', null, InputOption::VALUE_REQUIRED, 'Sandbox and session directory')
+            ->addOption('workspace', null, InputOption::VALUE_REQUIRED, 'Starting directory and session store')
+            ->addOption('sandbox', null, InputOption::VALUE_NONE, 'Force read-only tools and sandboxed shell commands for this invocation')
             ->addOption('config', 'c', InputOption::VALUE_REQUIRED, 'Path to openclaw.json')
             ->addOption('model', 'm', InputOption::VALUE_REQUIRED, 'Provider/model (default codex/default)')
             ->addOption('session', 's', InputOption::VALUE_REQUIRED, 'Resume a local session by ID')
@@ -38,6 +39,9 @@ final class RunCommand extends Command
         $path = $input->getOption('config') ?? $dir . '/openclaw.json';
         $config = $input->getOption('config') !== null || is_file($path)
             ? OpenClawConfig::fromFile($path) : OpenClawConfig::fromArray([]);
+        if ($input->getOption('sandbox')) {
+            $config = $config->withSandbox();
+        }
         $model = $config->resolveModel($input->getOption('model') ?? ($config->getPrimaryModel() ?: 'codex/default'));
         $prompt = $input->getOption('prompt');
         if (($input->getOption('no-terminal') && $prompt === null) || ($prompt !== null && trim($prompt) === '')) {
@@ -65,7 +69,8 @@ final class RunCommand extends Command
             $model = $saved['model'];
         }
         if ($prompt === null) {
-            $output->writeln("Coqui · $model · /help", OutputInterface::OUTPUT_RAW);
+            $access = $config->get('tools.sandbox') === true ? 'read-only sandbox' : 'host access';
+            $output->writeln("Coqui · $model · $access · /help", OutputInterface::OUTPUT_RAW);
         }
         while (true) {
             $text = $prompt;

@@ -54,6 +54,13 @@ final class OpenClawConfig implements ConfigInterface
         $this->buildModelDefinitions();
     }
 
+    public function withSandbox(): self
+    {
+        $copy = clone $this;
+        $copy->data['tools']['sandbox'] = true;
+        return $copy;
+    }
+
     public function get(string $key, mixed $default = null): mixed
     {
         $keys = explode('.', $key);
