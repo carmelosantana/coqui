@@ -16,7 +16,7 @@ Coqui runs one conversation at a time per session. The REPL, headless command an
 | Keep background delegation | A child uses a short-lived process, fresh session and read-only tools. The parent can keep talking. The user or agent checks results as needed. |
 | Offer automatic memory and personas as [optional toolkits](TOOLKITS.md) | Enable each independently. Neither injects instructions or calls a second model to summarize history. |
 | Run main sessions with user access | The workspace is a starting directory. File edits and a single PHP and shell tool are on by default. Use `--sandbox` for read-only operation. See [the research](research/code-tools.md). |
-| Retire approval prompts and audit logging | Keep credential handling inside trusted connectors and a last check for recognizable catastrophic commands. Neither isolates the agent from the account. |
+| Retire approvals, command filters and audit logging | A text match can reject harmless strings and miss actions inside scripts. Keep credential handling inside trusted connectors. |
 | Retire schedules, loops, projects, artifacts, service management and prompt injection | Users can invoke the one-shot command from their own schedulers and choose workspace directories directly. |
 | Retire CAP conformance | Coqui defines its own contracts. [MCP and ACP](research/mcp-acp.md) address different integration needs. ACP is research only. |
 

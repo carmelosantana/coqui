@@ -31,6 +31,15 @@ while ($line = fgets(STDIN)) {
             send(['id' => $id, 'result' => ['turn' => ['id' => 'turn-a']]]);
             $params = ['threadId' => 'thread-a', 'turnId' => 'turn-a'];
             $prompt = $request['params']['input'][0]['text'];
+            if ($prompt === 'print labels') {
+                send(['method' => 'item/tool/call', 'id' => 91, 'params' => $params + [
+                    'tool' => 'exec', 'arguments' => ['command' => 'printf "shutdown label"'],
+                ]]);
+                send(['method' => 'item/tool/call', 'id' => 92, 'params' => $params + [
+                    'tool' => 'exec', 'arguments' => ['language' => 'php', 'command' => 'echo "legacy label";'],
+                ]]);
+                break;
+            }
             if ($prompt === 'delegate') {
                 send(['method' => 'item/tool/call', 'id' => 92, 'params' => $params + [
                     'tool' => 'spawn_agent', 'arguments' => ['prompt' => 'slow child'],

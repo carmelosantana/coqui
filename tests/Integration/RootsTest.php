@@ -188,3 +188,18 @@ it('starts Codex in host mode and executes an enabled tool without approval', fu
         ->and($events[6]['result']['success'])->toBeTrue()
         ->and($this->dir . '/ws/note.txt')->not->toBeFile();
 });
+
+it('exposes one exec tool and passes shell and PHP input without command pattern checks', function () {
+    installFakeCodex($this->dir);
+    file_put_contents($this->dir . '/openclaw.json', '{"agents":{"defaults":{"blacklist":["/legacy/"]}}}');
+    [$exit, , $err] = runCoqui(['--workspace', 'ws', '-p', 'print labels'], $this->dir);
+    expect($exit)->toBe(0, $err);
+    $events = array_map(fn ($line) => json_decode($line, true), file($this->dir . '/events'));
+    $names = array_column($events[3]['params']['dynamicTools'], 'name');
+    expect(array_count_values($names)['exec'])->toBe(1)->and($names)->not->toContain('php_execute');
+    foreach ([5 => 'shutdown label', 6 => 'legacy label'] as $index => $expected) {
+        $result = $events[$index]['result'];
+        expect($result['success'])->toBeTrue($result['contentItems'][0]['text'])
+            ->and(json_decode($result['contentItems'][0]['text'], true)['stdout'])->toBe($expected);
+    }
+});

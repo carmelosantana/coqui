@@ -8,7 +8,6 @@ use CarmeloSantana\PHPAgents\Contract\ToolInterface;
 use CarmeloSantana\PHPAgents\Enum\AgentFinishReason;
 use CarmeloSantana\PHPAgents\Message\UserMessage;
 use CarmeloSantana\PHPAgents\Provider\ProviderFactory;
-use CoquiBot\Coqui\Config\CatastrophicBlacklist;
 use CoquiBot\Coqui\Config\OpenClawConfig;
 use CoquiBot\Coqui\Config\ToolkitVisibilityRegistry;
 use CoquiBot\Coqui\Contract\ToolkitVisibility;
@@ -69,7 +68,6 @@ final class AgentRunner
     {
         $row = $this->storage->session($session);
         $model = $row['model'];
-        $policy = CatastrophicBlacklist::fromConfig($this->config);
 
         if (str_starts_with($model, 'codex/')) {
             if ($this->codex === null || $this->codex->threadId !== $row['thread_id']) {
@@ -81,7 +79,7 @@ final class AgentRunner
                 $this->codex->requireChatGPT();
             }
             try {
-                $answer = $this->codex->ask($prompt, $policy);
+                $answer = $this->codex->ask($prompt);
             } catch (\Throwable $e) {
                 $this->codex = null;
                 throw $e;
@@ -89,7 +87,7 @@ final class AgentRunner
             $thread = $this->codex->threadId;
         } else {
             $provider = (new ProviderFactory($this->config, cliRuntime: new ReactCliRuntime()))->create($model);
-            $agent = new OrchestratorAgent($provider, array_values($this->tools($session)), $policy,
+            $agent = new OrchestratorAgent($provider, array_values($this->tools($session)),
                 (int) $this->config->get('agents.defaults.maxIterations', 25));
             $output = $agent->run(new UserMessage($prompt), $this->storage->loadConversation($session));
             if (!in_array($output->finishReason, [AgentFinishReason::Stop, AgentFinishReason::Done], true)) {

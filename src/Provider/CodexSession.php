@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace CoquiBot\Coqui\Provider;
 
-use CarmeloSantana\PHPAgents\Contract\ToolExecutionPolicyInterface;
 use CarmeloSantana\PHPAgents\Contract\ToolInterface;
 use CarmeloSantana\PHPAgents\Enum\ToolResultStatus;
 use CarmeloSantana\PHPAgents\Tool\ToolResult;
@@ -78,7 +77,7 @@ final class CodexSession
         }
     }
 
-    public function ask(string $prompt, ToolExecutionPolicyInterface $policy): string
+    public function ask(string $prompt): string
     {
         $start = $this->request('turn/start', [
             'threadId' => $this->threadId, 'environments' => [],
@@ -101,8 +100,7 @@ final class CodexSession
                 $args = $params['arguments'] ?? [];
                 $result = ToolResult::error('Unavailable tool');
                 if (isset($this->tools[$name]) && is_array($args)) {
-                    $allowed = $policy->shouldExecute($name, $args);
-                    $result = $allowed === true ? $this->tools[$name]->execute($args) : ToolResult::error($allowed);
+                    $result = $this->tools[$name]->execute($args);
                 }
                 $this->send(['id' => $event['id'], 'result' => [
                     'success' => $result->status === ToolResultStatus::Success,

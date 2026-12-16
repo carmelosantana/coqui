@@ -24,7 +24,7 @@ Set these booleans under `tools` in [configuration](CONFIGURATION.md). `backgrou
 
 ## Run PHP and shell commands
 
-By default, main sessions run with your account's filesystem and command access. The workspace sets the starting directory. Absolute paths, parent directories and shell redirections work outside it. Tools execute without confirmation or audit logging. The catastrophic command check can catch recognizable accidents. It cannot evaluate everything a script will do.
+By default, main sessions run with your account's filesystem and command access. The workspace sets the starting directory. Absolute paths, parent directories and shell redirections work outside it. Coqui runs commands without approval prompts, command-pattern checks or audit logging. A destructive operation can take effect immediately.
 
 The model calls `exec` with a `command` and optional `language`, `cwd`, `timeout` in seconds (default 30) and `sandbox`. Shell is the default language. For example, these two calls run a test and inspect a PHP file.
 
