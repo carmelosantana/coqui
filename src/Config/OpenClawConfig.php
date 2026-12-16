@@ -33,7 +33,7 @@ final class OpenClawConfig implements ConfigInterface
 
         $data = json_decode($json, true, CoquiDefaults::JSON_DECODE_DEPTH, JSON_THROW_ON_ERROR);
 
-        return new self($data);
+        return new self($data, realpath($path) ?: $path);
     }
 
     /**
@@ -47,7 +47,7 @@ final class OpenClawConfig implements ConfigInterface
     /**
      * @param array<string, mixed> $data
      */
-    private function __construct(array $data)
+    private function __construct(array $data, public readonly ?string $path = null)
     {
         $this->data = $data;
         $this->buildAliasMap();

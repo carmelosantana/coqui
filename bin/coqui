@@ -3,6 +3,7 @@
 
 declare(strict_types=1);
 
+use CoquiBot\Coqui\Command\ApiCommand;
 use CoquiBot\Coqui\Command\RunCommand;
 use CoquiBot\Coqui\Support\AppVersion;
 use Symfony\Component\Console\Application;
@@ -14,6 +15,7 @@ if (in_array($argv[1] ?? '', ['run', '--repl-only'], true)) {
 }
 
 $app = new Application('coqui', AppVersion::current());
-$app->addCommand(new RunCommand());
-$app->setDefaultCommand('run', true);
+$api = ($argv[1] ?? '') === 'api';
+$app->addCommand($api ? new ApiCommand() : new RunCommand());
+$app->setDefaultCommand($api ? 'api' : 'run', !$api);
 exit($app->run());

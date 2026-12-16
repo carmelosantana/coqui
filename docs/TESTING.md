@@ -13,11 +13,11 @@ composer analyse
 shellcheck scripts/build.sh scripts/ci-test.sh
 ```
 
-The default suite runs offline. [RootsTest](../tests/Integration/RootsTest.php) uses a fake Codex process for account checks, schema transfer, tool results, audit decisions and thread resume. [ToolOnlyTest](../tests/Integration/ToolOnlyTest.php) inspects messages at the native provider boundary.
+The default suite runs offline. [RootsTest](../tests/Integration/RootsTest.php) uses a fake Codex process for account checks, schema transfer, tool results, thread resume and concurrent child sessions. [API tests](../tests/Integration/ApiTest.php) start a loopback server and exercise retries, polling and sign-in failure. [Toolkit tests](../tests/Integration/OptionalToolkitsTest.php) exercise opt-in memory and personas. [ToolOnlyTest](../tests/Integration/ToolOnlyTest.php) inspects messages at the native provider boundary.
 
 ## Live ChatGPT smoke test
 
-Sign into the Codex CLI with ChatGPT and confirm with `codex login status`. The following opt-in command consumes subscription usage. It sends a prompt about a random temporary file and checks both the response and the local audit row. The test removes the temporary workspace. Codex may retain the thread.
+Sign into the Codex CLI with ChatGPT and confirm with `codex login status`. The following opt-in command consumes subscription usage. It sends a prompt about a random temporary file and checks the exact response. The test removes the temporary workspace. Codex may retain the thread.
 
 ```sh
 COQUI_LIVE_CODEX=1 vendor/bin/pest tests/Integration/RootsTest.php --compact

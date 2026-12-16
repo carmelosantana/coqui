@@ -24,9 +24,11 @@ The last example needs a local Ollama server with that model. Configured models 
 
 ## What changed
 
-This is a breaking redesign. The terminal and single-prompt command are the two entry points. The HTTP server, workers and prompt-based features are retired. Old workspace databases remain in place. See the [feature decisions and migration notes](docs/FEATURES.md) before switching an existing installation.
+Ask Coqui to delegate a read-only task and keep chatting. Use `/jobs` to see results. Frontends can start a separate [local HTTP server](docs/API.md) with `bin/coqui api`.
+
+Coqui starts with read-only file tools and background delegation. Enabled tools run without approval prompts or audit logging. Review the [feature decisions and migration notes](docs/FEATURES.md) before switching an existing installation.
 
 - [Commands](docs/COMMANDS.md) and [configuration](docs/CONFIGURATION.md)
-- [Tools and approval policy](docs/TOOLKITS.md)
-- [MCP and ACP research](docs/research/mcp-acp.md)
+- [Tools, automatic memory and personas](docs/TOOLKITS.md)
+- [MCP and ACP research](docs/research/mcp-acp.md) and [T3 Code’s frontend API](docs/research/t3-code-api.md)
 - [Testing and benchmarks](docs/TESTING.md) and [contributing](AGENTS.md)

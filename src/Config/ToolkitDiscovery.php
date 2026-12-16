@@ -9,10 +9,7 @@ use CarmeloSantana\PathHelper\PathHelper;
 use CarmeloSantana\PHPAgents\Contract\PackageEventListenerInterface;
 use CarmeloSantana\PHPAgents\Contract\ToolkitInterface;
 use CoquiBot\Coqui\Contract\CoquiDefaults;
-use CoquiBot\Coqui\Contract\CredentialRequirement;
-use CoquiBot\Coqui\Contract\CredentialResolverInterface;
 use CoquiBot\Coqui\Contract\ToolkitVisibility;
-use CoquiBot\Coqui\Tool\CredentialGuardToolkit;
 
 /**
  * Discovers and registers ToolkitInterface implementations from installed composer packages.
@@ -29,7 +26,6 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
     public function __construct(
         private readonly string $projectRoot,
         private readonly string $workspacePath,
-        private readonly ?CredentialResolverInterface $credentialResolver = null,
         private readonly ?ToolkitVisibilityRegistry $visibilityRegistry = null,
     ) {
         $this->registryPath = PathHelper::trimTrailingSlash($this->workspacePath) . '/toolkits.json';
@@ -274,7 +270,6 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
      * Skips disabled packages (when a ToolkitVisibilityRegistry is provided).
      * Attempts no-arg construction first, then tries passing workspacePath.
      * Silently skips classes that cannot be instantiated.
-     * Wraps toolkits in CredentialGuardToolkit when credential requirements are declared.
      *
      * @param array<string, mixed> $context
      * @return ToolkitInterface[]
@@ -290,7 +285,6 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
      * Skips packages whose visibility is Disabled.
      * Returns an array of ['package' => string, 'toolkit' => ToolkitInterface].
      *
-     * @param bool $childMode When true, wraps credential guards with child-aware error messages
      * @param array<string, mixed> $context Additional runtime context for toolkits that support context-aware factories
      * @return array<int, array{package: string, toolkit: ToolkitInterface}>
      */
@@ -308,7 +302,6 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
                 }
             }
 
-            $requirements = $this->loadCredentialRequirements($packageName);
 
             foreach ($classes as $className) {
                 $toolkit = $this->tryInstantiate($className, [
@@ -319,16 +312,6 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
                 ]);
                 if ($toolkit === null) {
                     continue;
-                }
-
-                // Wrap with credential guard if the package declares requirements
-                if (!empty($requirements) && $this->credentialResolver !== null) {
-                    $toolkit = new CredentialGuardToolkit(
-                        inner: $toolkit,
-                        requirements: $requirements,
-                        resolver: $this->credentialResolver,
-                        childMode: $childMode,
-                    );
                 }
 
                 $result[] = ['package' => $packageName, 'toolkit' => $toolkit];
@@ -616,101 +599,5 @@ final class ToolkitDiscovery implements PackageEventListenerInterface
             $this->registryPath,
             json_encode($registry, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n",
         );
-    }
-
-    /**
-     * Load credential requirements declared in a package's composer.json.
-     *
-     * Reads extra.php-agents.credentials from the package's composer.json:
-     * ```json
-     * {
-     *   "extra": {
-     *     "php-agents": {
-     *       "credentials": {
-     *         "BRAVE_SEARCH_API_KEY": "Brave Search API key — free at https://brave.com/search/api/"
-     *       }
-     *     }
-     *   }
-     * }
-     * ```
-     *
-     * @return CredentialRequirement[]
-     */
-    public function loadCredentialRequirements(string $packageName): array
-    {
-        $requirements = [];
-
-        // Check project vendor first
-        $composerJson = $this->projectRoot . '/vendor/' . $packageName . '/composer.json';
-
-        if (!file_exists($composerJson)) {
-            // Fallback: check workspace vendor
-            $composerJson = PathHelper::trimTrailingSlash($this->workspacePath) . '/vendor/' . $packageName . '/composer.json';
-        }
-
-        if (!file_exists($composerJson)) {
-            return [];
-        }
-
-        $data = json_decode((string) file_get_contents($composerJson), true);
-        if (!is_array($data)) {
-            return [];
-        }
-
-        $credentials = $data['extra']['php-agents']['credentials'] ?? null;
-        if (!is_array($credentials)) {
-            return [];
-        }
-
-        foreach ($credentials as $name => $value) {
-            if (!is_string($name)) {
-                continue;
-            }
-
-            // Support both string shorthand and object format:
-            //   "KEY": "description"                         (required)
-            //   "KEY": {"description": "...", "optional": true}  (optional)
-            if (is_string($value)) {
-                $requirements[] = new CredentialRequirement(
-                    name: $name,
-                    description: $value,
-                );
-            } elseif (is_array($value) && isset($value['description']) && is_string($value['description'])) {
-                $requirements[] = new CredentialRequirement(
-                    name: $name,
-                    description: $value['description'],
-                    optional: (bool) ($value['optional'] ?? false),
-                );
-            }
-        }
-
-        return $requirements;
-    }
-
-    /**
-     * Collect all credential requirements declared across all registered packages.
-     *
-     * Iterates every registered package and merges their credential requirements
-     * into a single map keyed by credential name. First-seen wins for duplicates.
-     *
-     * @return array<string, CredentialRequirement> Keyed by credential name
-     */
-    public function collectAllCredentialRequirements(): array
-    {
-        $registry = $this->loadRegistry();
-        $merged = [];
-
-        foreach (array_keys($registry) as $packageName) {
-            $requirements = $this->loadCredentialRequirements($packageName);
-
-            foreach ($requirements as $requirement) {
-                // First-seen wins — don't overwrite if already registered
-                if (!isset($merged[$requirement->name])) {
-                    $merged[$requirement->name] = $requirement;
-                }
-            }
-        }
-
-        return $merged;
     }
 }

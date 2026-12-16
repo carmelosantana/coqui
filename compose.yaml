@@ -6,7 +6,7 @@
 #
 # Usage:
 #   docker compose run --rm coqui                    # interactive terminal
-#   docker compose run --rm coqui --auto-approve     # unattended mode
+#   docker compose run --rm coqui -p "List files"    # one prompt
 #   docker compose run --rm coqui --help             # CLI help
 #
 # NOTE: Use `docker compose run` (not `up`) for the interactive launcher entrypoint.

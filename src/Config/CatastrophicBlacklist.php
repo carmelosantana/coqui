@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace CoquiBot\Coqui\Config;
 
 use CarmeloSantana\PHPAgents\Contract\ConfigInterface;
+use CarmeloSantana\PHPAgents\Contract\ToolExecutionPolicyInterface;
 
 /**
  * Maintains a list of catastrophic command patterns that are ALWAYS blocked,
- * even in --unsafe or --auto-approve mode.
+ * regardless of the provider.
  *
  * Combines hardcoded patterns (rm -rf /, fork bombs, etc.) with user-defined
  * additions from openclaw.json under agents.defaults.blacklist.
  */
-final class CatastrophicBlacklist
+final class CatastrophicBlacklist implements ToolExecutionPolicyInterface
 {
     /**
      * Tools whose arguments are checked against catastrophic patterns.
@@ -97,6 +98,18 @@ final class CatastrophicBlacklist
         $userPatterns = array_filter($userPatterns, fn(mixed $p): bool => is_string($p));
 
         return new self(array_values($userPatterns));
+    }
+
+    public function shouldExecute(string $toolName, array $arguments): true|string
+    {
+        if (!in_array($toolName, self::CHECKED_TOOLS, true)) {
+            return true;
+        }
+
+        $parts = array_map(static fn ($value) => is_string($value)
+            ? $value : json_encode($value, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), $arguments);
+
+        return $this->matches(implode(' ', $parts)) ?? true;
     }
 
     /**

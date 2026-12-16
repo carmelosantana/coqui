@@ -1,30 +1,36 @@
 ---
 title: Tools and toolkits
-description: "Default tool schemas, approvals, audit, Composer extensions and local MCP servers"
+description: "Read-only defaults, background agents, optional memory, personas, Composer extensions and MCP servers"
 ---
 
 # Tools and toolkits
 
-Use `/tools` to see what Coqui offers in the current workspace. The default definitions are `read_file`, `list_dir`, `search_files`, `file_info`, `write_file`, `replace_in_file`, `delete_file` and `exec`. The native php-agents loop adds its own completion tool. Coqui does not inject toolkit guidelines, server instructions or a system message.
+Use `/tools` to see the current definitions. A fresh workspace offers `read_file`, `list_dir`, `search_files`, `file_info`, `spawn_agent` and `agent_status`. The native php-agents loop adds a completion tool. Coqui sends no system prompt, toolkit guidelines, memory snippets or persona text at startup.
 
-## Approvals and audit
+## Choose capabilities
 
-The four read tools run without confirmation. Coqui gates every other tool, including extensions. Automatic approval still checks the catastrophic blacklist. Shell command filters, environment scrubbing, write restrictions and filesystem workspace checks remain active. These application checks do not provide OS isolation. Only enable trusted executables and packages.
+Set these booleans under `tools` in [configuration](CONFIGURATION.md). Only `background` defaults to true. Start a new Codex session after changing definitions.
 
-Coqui requests a read-only Codex sandbox, disables its shell tool, hooks, apps and plugins, and supplies no execution environments. The audit log covers Coqui tool calls. Vendor-side capabilities, configuration and history remain under Codex control. Review your CLI configuration before using a sensitive workspace.
+| Setting | What it enables |
+| --- | --- |
+| `background` | A parent can start a read-only child using the same provider and inspect its result. See [background agents](COMMANDS.md#background-agents). |
+| `write` | `write_file`, `replace_in_file` and `delete_file` |
+| `extendedEdits` | With `write`, adds multi-file edits, transactional editing and history. |
+| `shell` | `exec` with the configured shell command restrictions. Shell commands may modify files even when `write` is off. |
+| `memory` | [Automatic memory](../src/Toolkit/AutomaticMemoryToolkit.php) records references to completed main-session turns while enabled. `memory_search` returns up to five matching excerpts across the workspace. |
+| `personas` | [Persona lookup](../src/Toolkit/PersonaToolkit.php) lists names and reads a requested `personas/NAME/soul.md` file up to 32 KiB. |
+| `packages`, `mcp` | Load trusted extensions as described below. |
 
-Inspect decisions with SQLite in the workspace.
+Enabled tools execute without confirmation or a tool audit log. Filesystem restrictions, shell command filters, environment scrubbing for `exec` and catastrophic command checks still apply. These checks do not provide OS isolation. Treat workspaces, mounts, configurations and extensions as trusted. Coqui requests a read-only Codex sandbox, disables its shell tool, hooks, apps and plugins, and supplies no execution environments. Vendor features and history remain under Codex control.
 
-```sql
-SELECT created_at, tool_name, action, reason
-FROM audit_log ORDER BY rowid DESC LIMIT 20;
-```
+## Memory and personas
 
-The audit writer redacts recognized secrets. Prompts, answers and files can still contain sensitive text.
+For example, set `{"tools":{"memory":true,"personas":true}}`. Complete a conversation about a preferred formatter. In a new conversation ask “Search memory for formatter.” Turning memory off stops capture and removes the search tool. Previous references remain in `data/chat.db` and become searchable when re-enabled. The toolkit never backfills earlier conversations or runs a summarization model.
+
+Save style guidance in `personas/editor/soul.md` in the workspace, then ask “Use the editor persona to revise this draft.” The file arrives as a tool result. It never selects a model or changes the system prompt. Child agents receive only read tools. Workspace files, including persona files, may still be readable with those tools.
 
 ## Extend the harness
 
-- Set `tools.extendedEdits` to `true` to expose the full filesystem toolkit including multi-file edits, transactional editing and history.
-- For local development, add a php-agents `ToolkitInterface` instance to the list in [BootManager](../src/Config/BootManager.php). Each tool needs a unique name, description, parameters and callback. Name collisions and `done` are rejected. Keep usage guidance in the definitions.
-- To load installed packages, set `tools.packages` to `true`. Register trusted autoloadable classes in the workspace's `toolkits.json`, for example `{"acme/notes":["Acme\\Notes\\NotesToolkit"]}`. Coqui loads the workspace Composer autoloader and reads the registry on demand. Construction supports `fromCoquiContext`, `fromEnv`, a no-argument constructor or a workspace path. Package credentials declared in `extra.php-agents.credentials` are checked. Legacy `stub` and `disabled` visibility entries hide tools.
-- To load local MCP servers, set `tools.mcp` to `true` and add a workspace `mcp.json` such as `{"mcpServers":{"notes":{"command":"/absolute/path/to/notes-server","args":[]}}}`. Only enable trusted commands. Server startup happens during tool loading, before call approvals. `agents.defaults.mcp.allowedStdioCommands` and `deniedStdioCommands` take arrays of exact command and argument lists. Deny rules take precedence. The current client uses the 2025-11-25 handshake. See the [protocol research](research/mcp-acp.md).
+- Add a php-agents `ToolkitInterface` instance in [BootManager](../src/Config/BootManager.php). Give each tool a unique name, description, parameters and callback. Names `done`, `spawn_agent` and `agent_status` are reserved. Keep usage guidance in the definitions.
+- For `tools.packages`, register trusted classes in the workspace's `toolkits.json`, for example `{"acme/notes":["Acme\\Notes\\NotesToolkit"]}`. Coqui loads the workspace Composer autoloader and registry on demand. Construction supports `fromCoquiContext`, `fromEnv`, a no-argument constructor or a workspace path. Packages manage their own credentials. Legacy `stub` and `disabled` visibility entries hide tools.
+- For `tools.mcp`, add a workspace `mcp.json` such as `{"mcpServers":{"notes":{"command":"/absolute/path/to/notes-server","args":[]}}}`. Servers start during tool loading. `agents.defaults.mcp.allowedStdioCommands` and `deniedStdioCommands` take arrays of exact command and argument lists. Deny rules take precedence. The current client uses the 2025-11-25 handshake. See the [protocol research](research/mcp-acp.md).

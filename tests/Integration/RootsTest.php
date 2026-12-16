@@ -40,7 +40,7 @@ function installFakeCodex(string $dir): void
     file_put_contents($dir . '/ws/note.txt', 'local note');
 }
 
-it('runs Codex with tool schemas, logs policy decisions, and resumes the same thread', function () {
+it('runs Codex with tool schemas, omits unrequested write access, and resumes the same thread', function () {
     installFakeCodex($this->dir);
     $args = ['--workspace', 'ws', '-p', 'hello', '-f', 'json'];
     [$exit, $out, $err] = runCoqui($args, $this->dir);
@@ -53,14 +53,12 @@ it('runs Codex with tool schemas, logs policy decisions, and resumes the same th
     expect($params)->not->toHaveKeys(['baseInstructions', 'developerInstructions', 'systemPrompt'])
         ->and($params['sandbox'])->toBe('read-only')
         ->and($params['environments'])->toBe([])
-        ->and(array_column($params['dynamicTools'], 'name'))->toContain('read_file', 'delete_file', 'exec')
+        ->and(array_column($params['dynamicTools'], 'name'))->toContain('read_file')
+        ->not->toContain('delete_file', 'exec')
         ->and($events[4]['params']['input'])->toBe([['type' => 'text', 'text' => 'hello']])
         ->and($events[5]['result']['contentItems'][0]['text'])->toContain('local note')
         ->and($events[6]['result']['success'])->toBeFalse()
         ->and($this->dir . '/ws/note.txt')->toBeFile();
-    $db = new PDO('sqlite:' . $this->dir . '/ws/data/chat.db');
-    expect($db->query('SELECT action FROM audit_log ORDER BY rowid')->fetchAll(PDO::FETCH_COLUMN))
-        ->toBe(['allowed', 'denied']);
     [$exit, , $err] = runCoqui([...$args, '-s', $response['session']], $this->dir);
     expect($exit)->toBe(0, $err)->and(file_get_contents($this->dir . '/events'))->toContain('thread/resume');
 });
@@ -72,10 +70,10 @@ it('refuses metered Codex accounts before starting a thread', function () {
         ->and(file_get_contents($this->dir . '/events'))->not->toContain('thread/start', 'turn/start');
 });
 
-it('keeps a fresh session database free of service and CAP tables', function () {
+it('keeps a fresh session database free of audit and CAP tables', function () {
     $store = new CoquiBot\Coqui\Storage\SessionStorage(':memory:');
     $tables = $store->getPdo()->query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
-    expect($tables)->toBe(['audit_log', 'sessions', 'turns']);
+    expect($tables)->toBe(['sessions', 'turns']);
 });
 
 it('keeps production PHP within half the 79d87b3 baseline', function () {
@@ -90,9 +88,9 @@ it('keeps production PHP within half the 79d87b3 baseline', function () {
 
 it('advertises a small default set and lets a workspace opt into the extra file edits', function () {
     [$exit, $out] = runCoqui([], $this->dir, "/tools\n/quit\n");
-    expect($exit)->toBe(0)->and($out)->toContain('replace_in_file', 'read_file', 'exec')
+    expect($exit)->toBe(0)->and($out)->toContain('read_file')
         ->not->toContain('insert_before', 'batch_replace', 'edit_session');
-    file_put_contents($this->dir . '/openclaw.json', '{"tools":{"extendedEdits":true}}');
+    file_put_contents($this->dir . '/openclaw.json', '{"tools":{"extendedEdits":true,"write":true}}');
     [, $out] = runCoqui([], $this->dir, "/tools\n/quit\n");
     expect($out)->toContain('insert_before', 'batch_replace', 'edit_session');
 });
@@ -113,7 +111,7 @@ it('does not spawn git just to print the first prompt', function () {
         ->and($this->dir . '/probed')->not->toBeFile();
 });
 
-it('reads a random file through the signed-in Codex CLI and Coqui policy', function () {
+it('reads a random file through the signed-in Codex CLI using the workspace tool', function () {
     $nonce = bin2hex(random_bytes(10));
     file_put_contents($this->dir . '/note.txt', $nonce);
     [$exit, $out, $err] = runCoqui([
@@ -121,13 +119,57 @@ it('reads a random file through the signed-in Codex CLI and Coqui policy', funct
         '-p', 'Use the read_file tool on note.txt. Respond with exactly its contents.',
     ], $this->dir, env: getenv());
     expect($exit)->toBe(0, $err)->and(trim($out))->toBe($nonce);
-    $db = new PDO('sqlite:' . $this->dir . '/data/chat.db');
-    expect($db->query("SELECT count(*) FROM audit_log WHERE tool_name='read_file' AND action='allowed'")->fetchColumn())
-        ->toBeGreaterThan(0);
 })->skip(getenv('COQUI_LIVE_CODEX') !== '1', 'Set COQUI_LIVE_CODEX=1 to use a ChatGPT subscription.');
 
 it('runs from a symlink outside the checkout', function () {
     symlink(dirname(__DIR__, 2) . '/bin/coqui', $this->dir . '/coqui');
     exec(escapeshellarg($this->dir . '/coqui') . ' --version 2>&1', $lines, $exit);
     expect($exit)->toBe(0, implode("\n", $lines))->and($lines[0])->toContain('coqui');
+});
+
+function waitForCoqui(callable $ready): void
+{
+    $deadline = microtime(true) + 6;
+    while (!$ready()) {
+        if (microtime(true) >= $deadline) {
+            throw new RuntimeException('Timed out awaiting worker');
+        }
+        usleep(25000);
+    }
+}
+
+it('lets an agent delegate a child and keep talking before that child finishes', function () {
+    installFakeCodex($this->dir);
+    $args = ['--workspace', 'ws', '-f', 'json'];
+    [$exit, $out, $err] = runCoqui([...$args, '-p', 'delegate'], $this->dir);
+    expect($exit)->toBe(0, $err);
+    $id = json_decode($out, true)['session'];
+    $db = new CoquiBot\Coqui\Storage\SessionStorage($this->dir . '/ws/data/chat.db');
+    try {
+        expect($db->children($id))->toHaveCount(1);
+        waitForCoqui(fn () => file_exists($this->dir . '/ws/started'));
+        [$exit, $out, $err] = runCoqui([...$args, '-s', $id, '-p', 'follow-up'], $this->dir);
+        expect($exit)->toBe(0, $err)->and(json_decode($out, true)['content'])->toBe('answer')
+            ->and($db->children($id)[0]['status'])->toBe('running')
+            ->and($db->turns($id))->toHaveCount(2);
+    } finally {
+        touch($this->dir . '/ws/release');
+    }
+    waitForCoqui(fn () => $db->children($id)[0]['status'] === 'completed');
+    [$exit, , $err] = runCoqui([...$args, '-s', $db->children($id)[0]['session_id'], '-p', 'resume'], $this->dir);
+    expect($exit)->not->toBe(0)->and($err)->toContain('child session');
+    [, $out] = runCoqui(['--workspace', 'ws', '-s', $id], $this->dir, "/jobs\n/quit\n");
+    expect($out)->toContain('child result');
+    $events = array_map(fn ($s) => json_decode($s, true), file($this->dir . '/events'));
+    $starts = array_values(array_filter($events, fn ($e) => ($e['method'] ?? '') === 'thread/start'));
+    expect(array_column($starts[0]['params']['dynamicTools'], 'name'))->toContain('spawn_agent', 'agent_status')
+        ->and(array_column($starts[1]['params']['dynamicTools'], 'name'))->not->toContain('spawn_agent');
+});
+
+it('lists tools without creating placeholder sessions and respects disabled delegation', function () {
+    file_put_contents($this->dir . '/openclaw.json', '{"tools":{"background":false}}');
+    [$exit, $out] = runCoqui(['--workspace', 'ws'], $this->dir, "/tools\n/quit\n");
+    $db = new CoquiBot\Coqui\Storage\SessionStorage($this->dir . '/ws/data/chat.db');
+    expect($exit)->toBe(0)->and($out)->toContain('read_file')->not->toContain('spawn_agent', 'agent_status')
+        ->and($db->sessions())->toBe([]);
 });

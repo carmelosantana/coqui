@@ -22,8 +22,7 @@ use CarmeloSantana\PathHelper\PathHelper;
  *     }
  *   }
  *
- * Secrets are never stored directly — env values use ${VAR_NAME} placeholders
- * that reference credentials stored in .env via Coqui's credential system.
+ * Use ${VAR_NAME} placeholders to read secrets from the process environment.
  */
 final class McpConfig
 {
@@ -214,7 +213,7 @@ final class McpConfig
      * Set an environment variable reference for a server.
      *
      * Stores ${KEY_NAME} in the config — the actual value should be set
-     * via Coqui's credential system (CredentialResolver).
+     * in the process environment.
      */
     public function setServerEnv(string $serverName, string $key, string $placeholder): void
     {

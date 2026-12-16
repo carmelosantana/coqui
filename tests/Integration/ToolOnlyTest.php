@@ -8,7 +8,6 @@ use CarmeloSantana\PHPAgents\Message\UserMessage;
 use CarmeloSantana\PHPAgents\Provider\OpenAICompatibleProvider;
 use CarmeloSantana\PHPAgents\Provider\Response;
 use CoquiBot\Coqui\Agent\OrchestratorAgent;
-use CoquiBot\Coqui\Config\AutoApprovalPolicy;
 use CoquiBot\Coqui\Config\CatastrophicBlacklist;
 use CoquiBot\Coqui\Toolkit\FileSystemToolkit;
 
@@ -27,7 +26,7 @@ it('sends only conversation and tool definitions even with legacy system history
     $agent = new OrchestratorAgent(
         $provider,
         (new FileSystemToolkit(sys_get_temp_dir()))->tools(),
-        new AutoApprovalPolicy(new CatastrophicBlacklist()),
+        new CatastrophicBlacklist(),
     );
     $history = new Conversation();
     $history->add(new SystemMessage('old instructions'));

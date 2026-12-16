@@ -1,0 +1,33 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use CoquiBot\Coqui\Agent\AgentRunner;
+use CoquiBot\Coqui\Config\BootManager;
+use CoquiBot\Coqui\Config\OpenClawConfig;
+use CoquiBot\Coqui\Storage\SessionStorage;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+[, $workspace, $session, $id, $path] = $argv;
+try {
+    $config = $path === '' ? OpenClawConfig::fromArray([]) : OpenClawConfig::fromFile($path);
+    $boot = new BootManager($config, $workspace, $workspace);
+    $storage = $boot->storage;
+    $turn = $storage->turn($session, $id);
+    if ($turn['status'] !== 'queued') {
+        exit(1);
+    }
+    $child = $storage->session($session)['parent_id'] !== null;
+    $runner = new AgentRunner($config, $workspace, $storage, $boot->tools($child));
+} catch (Throwable) {
+    ($storage ?? new SessionStorage($workspace . '/data/chat.db'))->fail($id);
+    exit(1);
+}
+try {
+    $runner->runTurn($session, $id, $turn['prompt']);
+} catch (Throwable) {
+    // The runner records failure only after it has successfully claimed the turn.
+    exit(1);
+}

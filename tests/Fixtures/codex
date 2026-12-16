@@ -18,7 +18,7 @@ while ($line = fgets(STDIN)) {
             send(['id' => $id, 'result' => ['userAgent' => 'fixture']]);
             break;
         case 'account/read':
-            if (getenv('SWITCH_ACCOUNT') && ++$reads > 1) {
+            if (file_exists('signed-out') || (getenv('SWITCH_ACCOUNT') && ++$reads > 1)) {
                 putenv('ACCOUNT=apiKey');
             }
             send(['id' => $id, 'result' => ['account' => ['type' => getenv('ACCOUNT') ?: 'chatgpt']]]);
@@ -30,6 +30,20 @@ while ($line = fgets(STDIN)) {
         case 'turn/start':
             send(['id' => $id, 'result' => ['turn' => ['id' => 'turn-a']]]);
             $params = ['threadId' => 'thread-a', 'turnId' => 'turn-a'];
+            $prompt = $request['params']['input'][0]['text'];
+            if ($prompt === 'delegate') {
+                send(['method' => 'item/tool/call', 'id' => 92, 'params' => $params + [
+                    'tool' => 'spawn_agent', 'arguments' => ['prompt' => 'slow child'],
+                ]]);
+                break;
+            }
+            if ($prompt === 'slow child') {
+                touch('started');
+                $deadline = microtime(true) + 15;
+                while (!file_exists('release') && microtime(true) < $deadline) {
+                    usleep(20000);
+                }
+            }
             send(['method' => 'item/tool/call', 'id' => 91, 'params' => $params + [
                 'tool' => 'read_file', 'arguments' => ['path' => 'note.txt'],
             ]]);
@@ -40,7 +54,7 @@ while ($line = fgets(STDIN)) {
         case '':
             if ($id === 92) {
                 send(['method' => 'item/completed', 'params' => $params + [
-                    'item' => ['type' => 'agentMessage', 'text' => 'answer'],
+                    'item' => ['type' => 'agentMessage', 'text' => $prompt === 'slow child' ? 'child result' : 'answer'],
                 ]]);
                 send(['method' => 'turn/completed', 'params' => [
                     'threadId' => 'thread-a', 'turn' => ['id' => 'turn-a', 'status' => 'completed'],

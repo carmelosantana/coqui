@@ -11,9 +11,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
-use Symfony\Component\Console\Output\NullOutput;
 use Symfony\Component\Console\Output\OutputInterface;
-use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[AsCommand(name: 'run', description: 'Chat in the terminal or send one prompt')]
 final class RunCommand extends Command
@@ -28,8 +26,7 @@ final class RunCommand extends Command
             ->addOption('new', null, InputOption::VALUE_NONE, 'Start fresh (default)')
             ->addOption('prompt', 'p', InputOption::VALUE_REQUIRED, 'Send one prompt and exit')
             ->addOption('no-terminal', null, InputOption::VALUE_NONE, 'Require a prompt')
-            ->addOption('format', 'f', InputOption::VALUE_REQUIRED, 'One-shot output (text or json)', 'text')
-            ->addOption('auto-approve', null, InputOption::VALUE_NONE, 'Approve gated tools automatically except catastrophic commands');
+            ->addOption('format', 'f', InputOption::VALUE_REQUIRED, 'One-shot output (text or json)', 'text');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -59,15 +56,14 @@ final class RunCommand extends Command
         if ($session !== null) {
             $boot = $open();
             $saved = $boot->storage->session($session);
+            if ($saved['parent_id'] !== null) {
+                throw new \InvalidArgumentException('Cannot resume a child session. Use /jobs in its parent.');
+            }
             if ($input->getOption('model') !== null && $model !== $saved['model']) {
                 throw new \InvalidArgumentException('Start a new session to change models');
             }
             $model = $saved['model'];
         }
-        if ($prompt !== null || !stream_isatty(STDIN)) {
-            $input->setInteractive(false);
-        }
-        $io = new SymfonyStyle($input, $input->isInteractive() ? $output : new NullOutput());
         if ($prompt === null) {
             $output->writeln("Coqui · $model · /help", OutputInterface::OUTPUT_RAW);
         }
@@ -84,7 +80,7 @@ final class RunCommand extends Command
                     continue;
                 }
                 if ($text === '/help') {
-                    $output->writeln('/tools  /sessions  /new  /quit');
+                    $output->writeln('/tools  /sessions  /jobs  /new  /quit');
                     continue;
                 }
                 if ($text === '/new') {
@@ -100,14 +96,24 @@ final class RunCommand extends Command
                     }
                     continue;
                 }
+                if ($prompt === null && $text === '/jobs') {
+                    $jobs = $session === null ? [] : $boot->storage->children($session);
+                    if (!$jobs) {
+                        $output->writeln('No child agents');
+                    }
+                    foreach ($jobs as $job) {
+                        $output->writeln($job['id'] . '  ' . $job['status'] . '  ' . ($job['answer'] ?? $job['error'] ?? $job['prompt']), OutputInterface::OUTPUT_RAW);
+                    }
+                    continue;
+                }
                 $tools ??= $boot->tools();
+                $runner ??= new AgentRunner($config, $boot->workspace, $boot->storage, $tools);
                 if ($prompt === null && $text === '/tools') {
-                    foreach ($tools as $tool) {
+                    foreach ($runner->tools($session) as $tool) {
                         $output->writeln($tool->name() . '  ' . $tool->description(), OutputInterface::OUTPUT_RAW);
                     }
                     continue;
                 }
-                $runner ??= new AgentRunner($config, $boot->workspace, $boot->storage, $tools, $io, (bool) $input->getOption('auto-approve'));
                 $session ??= $boot->storage->createSession($model);
                 $content = $runner->ask($session, $text);
                 $output->writeln($prompt !== null && $input->getOption('format') === 'json'

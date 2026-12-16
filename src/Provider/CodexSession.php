@@ -8,6 +8,7 @@ use CarmeloSantana\PHPAgents\Contract\ToolExecutionPolicyInterface;
 use CarmeloSantana\PHPAgents\Contract\ToolInterface;
 use CarmeloSantana\PHPAgents\Enum\ToolResultStatus;
 use CarmeloSantana\PHPAgents\Tool\ToolResult;
+use CoquiBot\Coqui\Exception\ChatGPTLoginRequired;
 
 /** One app-server process per interactive session. Codex owns login and thread history. */
 final class CodexSession
@@ -73,7 +74,7 @@ final class CodexSession
     {
         $account = $this->request('account/read', ['refreshToken' => false]);
         if (($account['account']['type'] ?? null) !== 'chatgpt') {
-            throw new \RuntimeException('ChatGPT sign-in required. Run codex login and choose ChatGPT.');
+            throw new ChatGPTLoginRequired();
         }
     }
 

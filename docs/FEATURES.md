@@ -5,21 +5,23 @@ description: "Core feature choices, tradeoffs and migration from the service-bas
 
 # What belongs in Coqui
 
-A core feature should help a person start, steer, inspect or resume a terminal conversation. A capability that needs a daemon, its own workflow or a block of model instructions needs a separate justification.
+Coqui runs one conversation at a time per session. The REPL, headless command and [local HTTP API](API.md) share the same runner and SQLite store. Starting a terminal launches no server, provider or worker.
 
 | Decision | Reason and consequence |
 | --- | --- |
-| Keep the REPL and one-shot JSON | Both run the same turn. Scripts can use exit status and a local session ID. |
-| Default to Codex with ChatGPT login | The signed-in CLI owns authentication and history. Its experimental app-server tool interface lets Coqui enforce its own policy for Coqui tools. Codex still controls vendor instructions and native capabilities. |
-| Keep explicit local and API models | The php-agents loop can run without Codex. There is no automatic fallback, title job, background model call or summarizer. Long native sessions replay completed user and assistant text and can reach the provider's context limit. |
-| Keep eight default tools | Files and shell cover a basic coding session. Extra edits, trusted packages and MCP are opt-in. See [tool configuration](TOOLKITS.md). |
-| Retire HTTP, workers, tasks, schedules, notifications, loops and agent groups | No process manager or web listener starts with the terminal. External schedulers can invoke the one-shot command. HTTP clients require the previous release. |
-| Retire roles, personas, soul files, skills injection, memory recall, projects, artifacts, delegated agents, vision and runtime package management | The model receives conversation and tool schemas. Users choose a workspace, pass their own instructions as input and install their own extensions. |
-| Retire CAP conformance | Coqui defines its own CLI and storage contracts. [MCP and ACP](research/mcp-acp.md) address different integration needs. ACP is research only. |
+| Keep REPL and one-shot JSON | Scripts can use exit status and a local session ID. Both entry points work independently of the server. |
+| Lead with ChatGPT via Codex | The signed-in CLI owns authentication and thread history. Coqui sends conversation and tool definitions. Codex controls vendor instructions and native capabilities. |
+| Keep explicit local and API models | The php-agents loop works without Codex. Long native sessions replay completed text and can reach the provider's context limit. There is no billing fallback or automatic summarizer. |
+| Keep optional HTTP | Clients can reconnect, inspect turns and retry a send by ID. [T3 Code’s design](research/t3-code-api.md) informed these choices. |
+| Keep background delegation | A child uses a short-lived process, fresh session and read-only tools. The parent can keep talking. The user or agent checks results as needed. |
+| Offer automatic memory and personas as [optional toolkits](TOOLKITS.md) | Enable each independently. Neither injects instructions or calls a second model to summarize history. |
+| Retire guarded tool wrappers and audit logging | Writes and shell access are explicit configuration choices. Enabled tools run without approval. Filesystem boundaries and catastrophic command filters remain. |
+| Retire schedules, loops, projects, artifacts, service management and prompt injection | Users can invoke the one-shot command from their own schedulers and choose workspace directories directly. |
+| Retire CAP conformance | Coqui defines its own contracts. [MCP and ACP](research/mcp-acp.md) address different integration needs. ACP is research only. |
 
 ## Migration
 
-1. Stop services using the previous launcher before switching. Keep the old checkout and its workspace for historical sessions and workflows.
-2. Run `composer install` in this checkout. Use a fresh `--workspace` for a trial. Coqui uses `data/chat.db` and leaves the old `data/coqui.db` alone. Legacy sessions cannot be resumed here. Existing workspace files and mounts may still be accessible to tools.
-3. Check the selected model in the banner. A previous `openclaw.json` can still select an API model. Set `-m codex/default` to choose the subscription path. Export API credentials in the process environment for explicit API models.
-4. Review [commands](COMMANDS.md) and opt in to trusted extensions individually. Replace calls to retired services before switching scripts. Historical plans under `docs/superpowers` describe previous revisions.
+1. Stop old services and back up your workspace before switching. Keep the old checkout for legacy workflows. The new API has a smaller set of routes and response shapes.
+2. Run `composer install` and try a fresh `--workspace`. Coqui leaves `data/coqui.db` alone. The earlier terminal-only `data/chat.db` upgrades on first use. Completed turns and thread IDs survive, outstanding turns become failed and historical audit rows stay in place. Avoid sharing this database with older binaries.
+3. Check the banner. A previous `openclaw.json` can still select an API model. Use `-m codex/default` to select a subscription for a new terminal session. Export credentials in the process environment for explicit API models.
+4. Review [commands](COMMANDS.md) and [tool settings](TOOLKITS.md). Remove `--auto-approve` from scripts. Start a new Codex session to pick up new tool definitions. Historical plans under `docs/superpowers` describe previous revisions.

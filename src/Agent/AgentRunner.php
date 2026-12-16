@@ -8,14 +8,15 @@ use CarmeloSantana\PHPAgents\Contract\ToolInterface;
 use CarmeloSantana\PHPAgents\Enum\AgentFinishReason;
 use CarmeloSantana\PHPAgents\Message\UserMessage;
 use CarmeloSantana\PHPAgents\Provider\ProviderFactory;
-use CoquiBot\Coqui\Config\AutoApprovalPolicy;
 use CoquiBot\Coqui\Config\CatastrophicBlacklist;
-use CoquiBot\Coqui\Config\InteractiveApprovalPolicy;
 use CoquiBot\Coqui\Config\OpenClawConfig;
+use CoquiBot\Coqui\Config\ToolkitVisibilityRegistry;
+use CoquiBot\Coqui\Contract\ToolkitVisibility;
+use CoquiBot\Coqui\Exception\ChatGPTLoginRequired;
 use CoquiBot\Coqui\Provider\CodexSession;
 use CoquiBot\Coqui\Provider\ReactCliRuntime;
 use CoquiBot\Coqui\Storage\SessionStorage;
-use Symfony\Component\Console\Style\SymfonyStyle;
+use CoquiBot\Coqui\Toolkit\BackgroundToolkit;
 
 final class AgentRunner
 {
@@ -27,24 +28,52 @@ final class AgentRunner
         private readonly string $workspace,
         private readonly SessionStorage $storage,
         private readonly array $tools,
-        private readonly SymfonyStyle $io,
-        private readonly bool $autoApprove,
     ) {}
+
+    /** @return array<string,ToolInterface> */
+    public function tools(?string $session): array
+    {
+        $tools = $this->tools;
+        if ($this->config->get('tools.background', true) === true
+            && ($session === null || $this->storage->session($session)['parent_id'] === null)) {
+            $visibility = new ToolkitVisibilityRegistry($this->workspace);
+            $worker = new TurnWorker($this->storage, $this->workspace, $this->config);
+            foreach ((new BackgroundToolkit($this->storage, $worker, $session))->tools() as $tool) {
+                if ($visibility->getToolVisibility($tool->name()) === ToolkitVisibility::Enabled) {
+                    $tools[$tool->name()] = $tool;
+                }
+            }
+        }
+        return $tools;
+    }
 
     public function ask(string $session, string $prompt): string
     {
+        $this->storage->session($session);
+        return $this->runTurn($session, $this->storage->createTurn($session, $prompt), $prompt);
+    }
+
+    public function runTurn(string $session, string $turn, string $prompt): string
+    {
+        $this->storage->claim($turn);
+        try {
+            return $this->respond($session, $turn, $prompt);
+        } catch (\Throwable $e) {
+            // Provider exceptions can contain private request data.
+            $this->storage->fail($turn, $e instanceof ChatGPTLoginRequired ? $e->getMessage() : 'Provider turn failed');
+            throw $e;
+        }
+    }
+
+    private function respond(string $session, string $turn, string $prompt): string
+    {
         $row = $this->storage->session($session);
         $model = $row['model'];
-        $turn = $this->storage->createTurn($session, $prompt);
-        $blacklist = CatastrophicBlacklist::fromConfig($this->config);
-        $gated = array_diff(array_keys($this->tools), ['read_file', 'list_dir', 'file_info', 'search_files']);
-        $policy = $this->autoApprove
-            ? new AutoApprovalPolicy($blacklist, $this->storage, $session, $turn)
-            : new InteractiveApprovalPolicy($this->io, array_fill_keys($gated, ['*']), $blacklist, $this->storage, $session, $turn);
+        $policy = CatastrophicBlacklist::fromConfig($this->config);
 
         if (str_starts_with($model, 'codex/')) {
             if ($this->codex === null || $this->codex->threadId !== $row['thread_id']) {
-                $this->codex = new CodexSession($this->workspace, substr($model, 6), $this->tools, $row['thread_id']);
+                $this->codex = new CodexSession($this->workspace, substr($model, 6), $this->tools($session), $row['thread_id']);
             } else {
                 $this->codex->requireChatGPT();
             }
@@ -57,7 +86,7 @@ final class AgentRunner
             $thread = $this->codex->threadId;
         } else {
             $provider = (new ProviderFactory($this->config, cliRuntime: new ReactCliRuntime()))->create($model);
-            $agent = new OrchestratorAgent($provider, array_values($this->tools), $policy,
+            $agent = new OrchestratorAgent($provider, array_values($this->tools($session)), $policy,
                 (int) $this->config->get('agents.defaults.maxIterations', 25));
             $output = $agent->run(new UserMessage($prompt), $this->storage->loadConversation($session));
             if (!in_array($output->finishReason, [AgentFinishReason::Stop, AgentFinishReason::Done], true)) {
