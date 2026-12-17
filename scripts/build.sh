@@ -16,17 +16,21 @@ set -euo pipefail
 
 # ─── Colors ───────────────────────────────────────────────────────────────────
 
-BOLD="\033[1m"
-GREEN="\033[32m"
-YELLOW="\033[33m"
-RED="\033[31m"
-RESET="\033[0m"
+BOLD=$'\033[1m'
+GREEN=$'\033[32m'
+YELLOW=$'\033[33m'
+RED=$'\033[31m'
+RESET=$'\033[0m'
 
 step()  { echo -e "\n${BOLD}${GREEN}▸ $1${RESET}"; }
 info()  { echo -e "  ${GREEN}✓${RESET} $1"; }
 warn()  { echo -e "  ${YELLOW}⚠${RESET} $1"; }
 error() { echo -e "  ${RED}✗${RESET} $1" >&2; }
 die()   { error "$1"; exit 1; }
+
+artifact_size() {
+    printf '%d bytes' "$(wc -c < "$1")"
+}
 
 # ─── Parse arguments ─────────────────────────────────────────────────────────
 
@@ -236,7 +240,7 @@ step "Creating archives"
     rm -f "${DIST_DIR}/${ARTIFACT_BASE}.zip"
     zip -qr "${DIST_DIR}/${ARTIFACT_BASE}.zip" coqui/
 )
-ZIP_SIZE=$(du -h "${DIST_DIR}/${ARTIFACT_BASE}.zip" | cut -f1)
+ZIP_SIZE=$(artifact_size "${DIST_DIR}/${ARTIFACT_BASE}.zip")
 info "ZIP: ${DIST_DIR}/${ARTIFACT_BASE}.zip (${ZIP_SIZE})"
 
 # tar.gz
@@ -244,7 +248,7 @@ info "ZIP: ${DIST_DIR}/${ARTIFACT_BASE}.zip (${ZIP_SIZE})"
     cd "${BUILD_DIR}"
     tar -czf "${DIST_DIR}/${ARTIFACT_BASE}.tar.gz" coqui/
 )
-TAR_SIZE=$(du -h "${DIST_DIR}/${ARTIFACT_BASE}.tar.gz" | cut -f1)
+TAR_SIZE=$(artifact_size "${DIST_DIR}/${ARTIFACT_BASE}.tar.gz")
 info "tar.gz: ${DIST_DIR}/${ARTIFACT_BASE}.tar.gz (${TAR_SIZE})"
 
 # ─── Generate checksums ──────────────────────────────────────────────────────
@@ -270,7 +274,7 @@ step "Build complete"
 echo ""
 echo "  Artifacts:"
 for f in "${DIST_DIR}/${ARTIFACT_BASE}"*; do
-    SIZE=$(du -h "${f}" | cut -f1)
+    SIZE=$(artifact_size "${f}")
     echo "    $(basename "${f}") (${SIZE})"
 done
 echo ""
