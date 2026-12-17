@@ -6,9 +6,9 @@ namespace CoquiBot\Coqui\Provider;
 
 use CarmeloSantana\PHPAgents\Contract\MessageInterface;
 use CarmeloSantana\PHPAgents\Contract\ProviderInterface;
-use CarmeloSantana\PHPAgents\Enum\ProviderFinishReason;
 use CarmeloSantana\PHPAgents\Enum\Role;
 use CarmeloSantana\PHPAgents\Provider\Response;
+use CarmeloSantana\PHPAgents\Provider\Stream\StreamProjector;
 
 /** AbstractAgent always prepends a system message, even with empty instructions. */
 final readonly class ToolOnlyProvider implements ProviderInterface
@@ -25,12 +25,12 @@ final readonly class ToolOnlyProvider implements ProviderInterface
 
     public function stream(array $messages, array $tools = [], array $options = []): iterable
     {
-        foreach ($this->provider->stream($this->conversation($messages), $tools, $options) as $chunk) {
-            if ($chunk->finishReason === ProviderFinishReason::Error) {
-                throw new \RuntimeException($chunk->content ?: 'Provider stream failed');
-            }
-            yield $chunk;
-        }
+        return StreamProjector::toResponses($this->streamEvents($messages, $tools, $options));
+    }
+
+    public function streamEvents(array $messages, array $tools = [], array $options = []): iterable
+    {
+        return $this->provider->streamEvents($this->conversation($messages), $tools, $options);
     }
 
     public function chat(array $messages, array $tools = [], array $options = []): Response

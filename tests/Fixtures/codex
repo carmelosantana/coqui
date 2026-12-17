@@ -8,6 +8,20 @@ function send(array $data): void
     echo json_encode($data, JSON_THROW_ON_ERROR), "\n";
 }
 
+if (getenv('CODEX_API_KEY') !== false || getenv('OPENAI_API_KEY') !== false) {
+    touch(getenv('HOME') . '/api-override');
+}
+if ($argv[1] === 'login') {
+    fwrite(STDERR, "Logged in using ChatGPT\n");
+    exit(0);
+}
+if ($argv[1] === 'exec') {
+    stream_get_contents(STDIN);
+    send(['type' => 'item.completed', 'item' => ['type' => 'agent_message', 'text' => 'answer']]);
+    send(['type' => 'turn.completed']);
+    exit(0);
+}
+
 $reads = 0;
 while ($line = fgets(STDIN)) {
     file_put_contents(getenv('HOME') . '/events', $line, FILE_APPEND);

@@ -203,3 +203,54 @@ it('exposes one exec tool and passes shell and PHP input without command pattern
             ->and(json_decode($result['contentItems'][0]['text'], true)['stdout'])->toBe($expected);
     }
 });
+
+it('round trips a nonce through the signed-in php-agents Codex CLI provider', function () {
+    $nonce = bin2hex(random_bytes(8));
+    [$exit, $out, $err] = runCoqui([
+        '-m', 'codex-cli/default', '--workspace', $this->dir,
+        '-p', "Reply with exactly this text and nothing else: $nonce",
+    ], $this->dir, env: getenv());
+    expect($exit)->toBe(0, $err)->and(trim($out))->toBe($nonce);
+})->skip(getenv('COQUI_LIVE_CODEX') !== '1', 'Set COQUI_LIVE_CODEX=1 to use a ChatGPT subscription.');
+
+it('refuses an API key login before starting php-agents codex exec', function () {
+    file_put_contents($this->dir . '/codex', <<<'SH'
+#!/bin/sh
+echo "$1" >> "$HOME/calls"
+if [ "$1" = login ]; then echo "Logged in using an API key" >&2; exit 0; fi
+exit 1
+SH);
+    chmod($this->dir . '/codex', 0700);
+    [$exit, , $err] = runCoqui(['-m', 'codex-cli/default', '-p', 'hello'], $this->dir);
+    expect($exit)->not->toBe(0)->and($err)->toContain('codex login')
+        ->and(trim(file_get_contents($this->dir . '/calls')))->toBe('login');
+});
+
+it('reads a nonce on Ollama and recalls it after resuming the session', function () {
+    $nonce = bin2hex(random_bytes(8));
+    file_put_contents($this->dir . '/note.txt', $nonce);
+    $model = 'ollama/' . (getenv('COQUI_OLLAMA_MODEL') ?: 'qwen3.5:9b');
+    $args = ['--workspace', $this->dir, '-m', $model, '-f', 'json'];
+    [$exit, $out, $err] = runCoqui([...$args, '-p',
+        'Use read_file to read note.txt. Reply with the exact file contents only.',
+    ], $this->dir, env: getenv());
+    expect($exit)->toBe(0, $err);
+    $response = json_decode($out, true, flags: JSON_THROW_ON_ERROR);
+    expect(trim($response['content']))->toBe($nonce);
+    unlink($this->dir . '/note.txt');
+    [$exit, $out, $err] = runCoqui([...$args, '-s', $response['session'], '-p',
+        'Repeat your previous answer exactly from conversation history. Use no tools.',
+    ], $this->dir, env: getenv());
+    expect($exit)->toBe(0, $err)
+        ->and(trim(json_decode($out, true, flags: JSON_THROW_ON_ERROR)['content']))->toBe($nonce);
+})->skip(getenv('COQUI_LIVE_OLLAMA') !== '1', 'Set COQUI_LIVE_OLLAMA=1 to test the configured Ollama server.');
+
+it('keeps API key overrides out of both Codex subscription processes', function () {
+    installFakeCodex($this->dir);
+    $env = ['CODEX_API_KEY' => 'fake', 'OPENAI_API_KEY' => 'fake'];
+    foreach (['codex/default', 'codex-cli/default'] as $model) {
+        [$exit, $out, $err] = runCoqui(['--workspace', 'ws', '-m', $model, '-p', 'hello'], $this->dir, env: $env);
+        expect($exit)->toBe(0, $err)->and(trim($out))->toBe('answer');
+    }
+    expect(file_exists($this->dir . '/api-override'))->toBeFalse();
+});

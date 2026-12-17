@@ -8,8 +8,10 @@ use CarmeloSantana\PHPAgents\Message\SystemMessage;
 use CarmeloSantana\PHPAgents\Message\ToolResultMessage;
 use CarmeloSantana\PHPAgents\Message\UserMessage;
 use CarmeloSantana\PHPAgents\Provider\OpenAICompatibleProvider;
-use CarmeloSantana\PHPAgents\Provider\Response;
-use CarmeloSantana\PHPAgents\Tool\ToolCall;
+use CarmeloSantana\PHPAgents\Provider\Stream\Finish;
+use CarmeloSantana\PHPAgents\Provider\Stream\TextDelta;
+use CarmeloSantana\PHPAgents\Provider\Stream\ToolInputEnd;
+use CarmeloSantana\PHPAgents\Provider\Stream\ToolInputStart;
 use CoquiBot\Coqui\Agent\OrchestratorAgent;
 use CoquiBot\Coqui\Toolkit\FileSystemToolkit;
 use CoquiBot\Coqui\Toolkit\ShellToolkit;
@@ -19,11 +21,12 @@ it('sends only conversation and tool definitions even with legacy system history
         public array $roles = [];
         public array $names = [];
 
-        public function stream(array $messages, array $tools = [], array $options = []): iterable
+        public function streamEvents(array $messages, array $tools = [], array $options = []): iterable
         {
             $this->roles = array_map(fn ($message) => $message->role()->value, $messages);
             $this->names = array_map(fn ($tool) => $tool->name(), $tools);
-            yield new Response('hello', ProviderFinishReason::Stop);
+            yield new TextDelta('hello');
+            yield new Finish(ProviderFinishReason::Stop);
         }
     };
     $agent = new OrchestratorAgent(
@@ -40,16 +43,17 @@ it('sends only conversation and tool definitions even with legacy system history
 
 it('passes literal text to exec in the native provider loop', function () {
     $provider = new class('fixture') extends OpenAICompatibleProvider {
-        public function stream(array $messages, array $tools = [], array $options = []): iterable
+        public function streamEvents(array $messages, array $tools = [], array $options = []): iterable
         {
             $last = end($messages);
             if ($last instanceof ToolResultMessage) {
-                yield new Response($last->content(), ProviderFinishReason::Stop);
+                yield new TextDelta($last->content());
+                yield new Finish(ProviderFinishReason::Stop);
                 return;
             }
-            yield new Response('', ProviderFinishReason::ToolUse, [
-                new ToolCall('one', 'exec', ['command' => 'printf "shutdown label"']),
-            ]);
+            yield new ToolInputStart(0, 'one', 'exec');
+            yield new ToolInputEnd(0, 'one', 'exec', ['command' => 'printf "shutdown label"']);
+            yield new Finish(ProviderFinishReason::ToolUse);
         }
     };
     $agent = new OrchestratorAgent($provider, (new ShellToolkit())->tools());

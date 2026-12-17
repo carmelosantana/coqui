@@ -21,6 +21,15 @@ final class CodexSession
     private int $sequence = 0;
     public readonly string $threadId;
 
+    /** @return array<string,string> */
+    public static function subscriptionEnvironment(): array
+    {
+        // codex exec accepts per-invocation key overrides even with an existing login.
+        $env = getenv(null, true);
+        unset($env['CODEX_API_KEY'], $env['OPENAI_API_KEY'], $env['COQUI_API_KEY']);
+        return $env;
+    }
+
     /** @param array<string, ToolInterface> $tools */
     public function __construct(string $workspace, string $model, private readonly array $tools, ?string $threadId, bool $sandbox)
     {
@@ -28,7 +37,7 @@ final class CodexSession
             'codex', 'app-server', '--stdio',
             '--disable', 'shell_tool', '--disable', 'apps', '--disable', 'hooks',
             '--disable', 'plugins', '-c', 'web_search="disabled"', '-c', 'project_doc_max_bytes=0',
-        ], [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes, $workspace);
+        ], [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes, $workspace, self::subscriptionEnvironment());
         if (!$process) {
             throw new \RuntimeException('Cannot start codex app-server');
         }

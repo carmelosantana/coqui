@@ -12,12 +12,12 @@
     "php": "^8.4",
     "ext-mbstring": "*",
     "ext-pdo_sqlite": "*",
-    "carmelosantana/php-agents": "^0.15.0",
+    "carmelosantana/php-agents": "^0.24.2",
     "carmelosantana/php-pathhelper": "^0.1",
     "react/async": "^4",
     "react/child-process": "^0.6",
     "symfony/console": "^8.0",
-    "symfony/http-client": "^8.0"
+    "symfony/http-client": "^8.1.15"
   },
   "require-dev": {
     "pestphp/pest": "^5.0",

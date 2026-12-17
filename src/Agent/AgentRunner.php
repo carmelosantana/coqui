@@ -7,6 +7,7 @@ namespace CoquiBot\Coqui\Agent;
 use CarmeloSantana\PHPAgents\Contract\ToolInterface;
 use CarmeloSantana\PHPAgents\Enum\AgentFinishReason;
 use CarmeloSantana\PHPAgents\Message\UserMessage;
+use CarmeloSantana\PHPAgents\Provider\Cli\CliProcessRequest;
 use CarmeloSantana\PHPAgents\Provider\ProviderFactory;
 use CoquiBot\Coqui\Config\OpenClawConfig;
 use CoquiBot\Coqui\Config\ToolkitVisibilityRegistry;
@@ -86,7 +87,19 @@ final class AgentRunner
             }
             $thread = $this->codex->threadId;
         } else {
-            $provider = (new ProviderFactory($this->config, cliRuntime: new ReactCliRuntime()))->create($model);
+            $runtime = new ReactCliRuntime(workspace: $this->workspace);
+            [$name, $id] = ProviderFactory::parseModelString($model);
+            if (in_array($name, ['codex-cli', 'codexcli'], true)) {
+                $login = $runtime->run(new CliProcessRequest('codex', ['login', 'status'], timeout: 10));
+                if (!$login->isSuccess() || !str_contains($login->stderr . $login->stdout, 'Logged in using ChatGPT')) {
+                    throw new ChatGPTLoginRequired();
+                }
+                // An empty model lets codex exec select the account default.
+                if ($id === 'default') {
+                    $model = 'codex-cli/';
+                }
+            }
+            $provider = (new ProviderFactory($this->config, cliRuntime: $runtime))->create($model);
             $agent = new OrchestratorAgent($provider, array_values($this->tools($session)),
                 (int) $this->config->get('agents.defaults.maxIterations', 25));
             $output = $agent->run(new UserMessage($prompt), $this->storage->loadConversation($session));

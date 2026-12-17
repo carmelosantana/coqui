@@ -4,30 +4,32 @@
     "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
     "This file is @generated automatically"
   ],
-  "content-hash": "b344259d730e0cffa4772c9149ad6b97",
+  "content-hash": "99047cc6f6b8d1bf02a3e197a5be642b",
   "packages": [
     {
       "name": "carmelosantana/php-agents",
-      "version": "v0.15.2",
+      "version": "v0.24.2",
       "source": {
         "type": "git",
         "url": "https://github.com/carmelosantana/php-agents.git",
-        "reference": "287f96c1469b0d2b04fb7db314bb4100549d138e"
+        "reference": "cdfc0893313667c4502cadbfc0c3b225c7a1f8cd"
       },
       "dist": {
         "type": "zip",
-        "url": "https://api.github.com/repos/carmelosantana/php-agents/zipball/287f96c1469b0d2b04fb7db314bb4100549d138e",
-        "reference": "287f96c1469b0d2b04fb7db314bb4100549d138e",
+        "url": "https://api.github.com/repos/carmelosantana/php-agents/zipball/cdfc0893313667c4502cadbfc0c3b225c7a1f8cd",
+        "reference": "cdfc0893313667c4502cadbfc0c3b225c7a1f8cd",
         "shasum": ""
       },
       "require": {
+        "ext-mbstring": "*",
         "php": "^8.4",
         "psr/log": "^3.0",
         "symfony/http-client": "^7.0 || ^8.0"
       },
       "require-dev": {
         "pestphp/pest": "^4.0",
-        "phpstan/phpstan": "^2.0"
+        "php-cs-fixer/shim": "^3.95.32",
+        "phpstan/phpstan": "^2.1.31"
       },
       "suggest": {
         "hkulekci/qdrant": "Vector similarity search for persistent agent memory",
@@ -61,9 +63,10 @@
       ],
       "support": {
         "issues": "https://github.com/carmelosantana/php-agents/issues",
-        "source": "https://github.com/carmelosantana/php-agents/tree/v0.15.2"
+        "source": "https://github.com/carmelosantana/php-agents/tree/v0.24.2"
       },
-      "time": "2026-09-04T20:31:30+00:00"
+      "time": "2026-12-02T23:36:23+00:00",
+      "published-time": "2026-12-03T13:53:30+00:00"
     },
     {
       "name": "carmelosantana/php-pathhelper",
@@ -811,16 +814,16 @@
     },
     {
       "name": "symfony/http-client",
-      "version": "v8.1.6",
+      "version": "v8.1.15",
       "source": {
         "type": "git",
         "url": "https://github.com/symfony/http-client.git",
-        "reference": "fe91dd1ddf09b61aa01e73d29907acbf1775c0a9"
+        "reference": "84fe6e9983e65ee327a63fe36a148e3f7fe73365"
       },
       "dist": {
         "type": "zip",
-        "url": "https://api.github.com/repos/symfony/http-client/zipball/fe91dd1ddf09b61aa01e73d29907acbf1775c0a9",
-        "reference": "fe91dd1ddf09b61aa01e73d29907acbf1775c0a9",
+        "url": "https://api.github.com/repos/symfony/http-client/zipball/84fe6e9983e65ee327a63fe36a148e3f7fe73365",
+        "reference": "84fe6e9983e65ee327a63fe36a148e3f7fe73365",
         "shasum": ""
       },
       "require": {
@@ -831,7 +834,7 @@
         "symfony/service-contracts": "^2.5|^3"
       },
       "conflict": {
-        "amphp/amp": "<3",
+        "amphp/amp": "<3.0.1",
         "php-http/discovery": "<1.15"
       },
       "provide": {
@@ -844,11 +847,13 @@
         "amphp/http-client": "^5.3.2",
         "amphp/http-tunnel": "^2.0",
         "guzzlehttp/guzzle": "^7.10|^8.0",
+        "kelunik/certificate": "^1.1.3",
         "nyholm/psr7": "^1.0",
         "php-http/httplug": "^1.0|^2.0",
         "psr/http-client": "^1.0",
         "symfony/cache": "^7.4|^8.0",
         "symfony/dependency-injection": "^7.4|^8.0",
+        "symfony/http-foundation": "^7.4.23|^8.1.11",
         "symfony/http-kernel": "^7.4|^8.0",
         "symfony/messenger": "^7.4|^8.0",
         "symfony/process": "^7.4|^8.0",
@@ -884,7 +889,7 @@
         "http"
       ],
       "support": {
-        "source": "https://github.com/symfony/http-client/tree/v8.1.6"
+        "source": "https://github.com/symfony/http-client/tree/v8.1.15"
       },
       "funding": [
         {
@@ -904,7 +909,8 @@
           "type": "tidelift"
         }
       ],
-      "time": "2026-08-30T14:03:40+00:00"
+      "time": "2026-12-16T07:07:55+00:00",
+      "published-time": "2026-12-16T08:34:02+00:00"
     },
     {
       "name": "symfony/http-client-contracts",
@@ -5026,5 +5032,5 @@
     "ext-pdo_sqlite": "*"
   },
   "platform-dev": {},
-  "plugin-api-version": "2.9.0"
+  "plugin-api-version": "2.11.0"
 }
