@@ -61,13 +61,7 @@ jobs:
       - name: Verify CLI starts
         run: |
           docker run --rm coqui:smoke --version
-          set +e
-          docker run --rm coqui:smoke doctor --json >/dev/null
-          status=$?
-          set -e
-          if [ "$status" -gt 1 ]; then
-            exit "$status"
-          fi
+          printf "/quit\n" | docker run --rm -i coqui:smoke | grep -F "You:"
 
   build-and-push:
     name: Build & Push

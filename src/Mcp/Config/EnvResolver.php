@@ -8,9 +8,7 @@ namespace CoquiBot\Coqui\Mcp\Config;
  * Resolves ${VAR_NAME} placeholders in environment variable values.
  *
  * Used when building the subprocess environment for an MCP server.
- * Placeholders reference credentials stored in .env via Coqui's
- * CredentialResolver (putenv() hot-reload makes them immediately
- * available via getenv()).
+ * Placeholders read from the process environment.
  *
  * Example:
  *   Input:  ["GITHUB_TOKEN" => "${GITHUB_TOKEN}", "FOO" => "literal"]

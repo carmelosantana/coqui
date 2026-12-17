@@ -12,6 +12,7 @@ use CoquiBot\Coqui\Mcp\Config\McpConfig;
 use CoquiBot\Coqui\Mcp\Exception\McpConnectionException;
 use CoquiBot\Coqui\Mcp\Exception\McpToolCallException;
 use CoquiBot\Coqui\Mcp\Schema\SchemaConverter;
+use CoquiBot\Coqui\Mcp\Support\McpServerPolicy;
 use CoquiBot\Coqui\Mcp\Transport\StdioTransport;
 
 /**
@@ -44,6 +45,7 @@ final class McpServerManager
     public function __construct(
         private readonly McpConfig $config,
         private readonly int $timeout = 30,
+        private readonly ?McpServerPolicy $policy = null,
     ) {
         $this->envResolver = new EnvResolver();
         $this->schemaConverter = new SchemaConverter();
@@ -101,6 +103,7 @@ final class McpServerManager
         }
 
         $args = $this->config->getArgs($name);
+        $this->policy?->assertAllowedStdioCommand($command, $args);
         $rawEnv = $this->config->getEnv($name);
 
         // Resolve ${VAR} placeholders

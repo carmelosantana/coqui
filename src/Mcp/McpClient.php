@@ -16,7 +16,7 @@ use CoquiBot\Coqui\Mcp\Transport\TransportInterface;
  *
  * Wraps a TransportInterface to provide high-level MCP operations:
  * initialization handshake, tool listing with cursor pagination,
- * and tool invocation. Targets MCP spec version 2025-06-18.
+ * and tool invocation. Targets MCP spec version 2025-11-25.
  *
  * Usage:
  *   $client = new McpClient(new StdioTransport());

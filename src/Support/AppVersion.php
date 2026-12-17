@@ -24,11 +24,6 @@ final class AppVersion
             return $version;
         }
 
-        $version = self::readGitTagVersion($root);
-        if ($version !== null) {
-            return $version;
-        }
-
         return 'dev';
     }
 
@@ -70,41 +65,5 @@ final class AppVersion
         $version = trim($version);
 
         return $version !== '' ? $version : null;
-    }
-
-    private static function readGitTagVersion(string $projectRoot): ?string
-    {
-        if (!file_exists($projectRoot . '/.git')) {
-            return null;
-        }
-
-        $process = @proc_open(
-            ['git', '-C', $projectRoot, 'describe', '--tags', '--exact-match', '--match', 'v*'],
-            [
-                1 => ['pipe', 'w'],
-                2 => ['pipe', 'w'],
-            ],
-            $pipes,
-            $projectRoot,
-        );
-
-        if (!is_resource($process)) {
-            return null;
-        }
-
-        $output = stream_get_contents($pipes[1]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-
-        if (proc_close($process) !== 0 || !is_string($output)) {
-            return null;
-        }
-
-        $tag = trim($output);
-        if ($tag === '') {
-            return null;
-        }
-
-        return str_starts_with($tag, 'v') ? substr($tag, 1) : $tag;
     }
 }

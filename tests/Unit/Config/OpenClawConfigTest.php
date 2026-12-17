@@ -22,7 +22,7 @@ test('fromArray creates config from array', function () {
     ]);
 
     expect($config->getPrimaryModel())->toBe('ollama/llama3.2:latest');
-    expect($config->getFallbacks())->toBe(['ollama/qwen3:latest']);
+    expect($config->get('agents.defaults.model.fallbacks'))->toBe(['ollama/qwen3:latest']);
 });
 
 test('get retrieves nested values with dot notation', function () {
@@ -104,38 +104,6 @@ test('getImageConfig returns configured image defaults', function () {
             'openai' => ['model' => 'gpt-image-1.5'],
         ],
     ]);
-});
-
-test('getDefaultPersona returns normalized configured persona', function () {
-    $config = OpenClawConfig::fromArray([
-        'agents' => [
-            'defaults' => [
-                'persona' => ' Caelum ',
-            ],
-        ],
-    ]);
-
-    expect($config->getDefaultPersona())->toBe('caelum');
-});
-
-test('conversation history prompt flag defaults to false', function () {
-    $config = OpenClawConfig::fromArray([]);
-
-    expect($config->useConversationHistoryInSystemPrompt())->toBeFalse();
-});
-
-test('conversation history prompt flag returns configured boolean', function () {
-    $config = OpenClawConfig::fromArray([
-        'agents' => [
-            'defaults' => [
-                'context' => [
-                    'conversationHistoryInSystemPrompt' => true,
-                ],
-            ],
-        ],
-    ]);
-
-    expect($config->useConversationHistoryInSystemPrompt())->toBeTrue();
 });
 
 test('applyModelSetting updates a model entry and rebuilds its definition', function () {

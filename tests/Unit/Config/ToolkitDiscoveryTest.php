@@ -62,3 +62,83 @@ test('toolkit discovery prefers fromCoquiContext and passes runtime context', fu
         cleanupTestTree($workspacePath);
     }
 });
+
+final class SampleCredentialToolkit implements ToolkitInterface
+{
+    public function guidelines(): string
+    {
+        return '';
+    }
+
+    public function tools(): array
+    {
+        return [new CarmeloSantana\PHPAgents\Tool\Tool('sample', 'Test tool', [],
+            static fn () => CarmeloSantana\PHPAgents\Tool\ToolResult::success('called ' . getenv('COQUI_SAMPLE_TOKEN')),
+        )];
+    }
+}
+
+it('wraps package tools, reloads scoped credentials and keeps values out of results', function () {
+    $dir = sys_get_temp_dir() . '/coqui-package-' . bin2hex(random_bytes(6));
+    mkdir("$dir/vendor/acme/sample", 0700, true);
+    try {
+        file_put_contents("$dir/vendor/acme/sample/composer.json", json_encode([
+            'extra' => ['php-agents' => ['credentials' => [
+                'COQUI_SAMPLE_TOKEN' => 'Sample service',
+                'COQUI_SAMPLE_REGION' => ['description' => 'Region', 'optional' => true],
+            ]]],
+        ]));
+        $discovery = new ToolkitDiscovery(dirname(__DIR__, 3), $dir);
+        $discovery->register('acme/sample', [SampleCredentialToolkit::class]);
+        $tool = $discovery->instantiateRegistered()[0]->tools()[0];
+        expect($tool->execute([])->content)->toContain('COQUI_SAMPLE_TOKEN')->not->toContain('called', 'COQUI_SAMPLE_REGION');
+        file_put_contents("$dir/.env", "COQUI_SAMPLE_TOKEN=fixture-value\n");
+        expect($tool->execute([])->content)->toBe('called [redacted]')
+            ->and(getenv('COQUI_SAMPLE_TOKEN'))->toBeFalse();
+        unlink("$dir/.env");
+        expect($tool->execute([])->content)->not->toContain('called');
+    } finally {
+        cleanupTestTree($dir);
+    }
+});
+
+final class FactoryCredentialToolkit implements ToolkitInterface
+{
+    private function __construct(private string $value) {}
+
+    public static function fromEnv(): self
+    {
+        return new self(getenv('COQUI_FACTORY_TOKEN') ?: 'missing');
+    }
+
+    public function guidelines(): string
+    {
+        return '';
+    }
+
+    public function tools(): array
+    {
+        return [new CarmeloSantana\PHPAgents\Tool\Tool('cached', 'Test', [],
+            fn () => $this->value === getenv('COQUI_FACTORY_TOKEN') ? 'current' : 'stale',
+        )];
+    }
+}
+
+it('refreshes packages that capture workspace credentials in fromEnv', function () {
+    $dir = sys_get_temp_dir() . '/coqui-package-' . bin2hex(random_bytes(6));
+    mkdir("$dir/vendor/acme/factory", 0700, true);
+    try {
+        file_put_contents("$dir/vendor/acme/factory/composer.json", '{"extra":{"php-agents":{"credentials":{"COQUI_FACTORY_TOKEN":"test"}}}}');
+        file_put_contents("$dir/.env", "COQUI_FACTORY_TOKEN=first\n");
+        $discovery = new ToolkitDiscovery(dirname(__DIR__, 3), $dir);
+        $discovery->register('acme/factory', [FactoryCredentialToolkit::class]);
+        $tool = $discovery->instantiateRegistered()[0]->tools()[0];
+        foreach (['first', 'second'] as $value) {
+            file_put_contents("$dir/.env", "COQUI_FACTORY_TOKEN=$value\n");
+            expect($tool->execute([])->content)->toBe('current')
+                ->and(getenv('COQUI_FACTORY_TOKEN'))->toBeFalse();
+        }
+    } finally {
+        cleanupTestTree($dir);
+    }
+});

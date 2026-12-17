@@ -1,0 +1,87 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+function send(array $data): void
+{
+    echo json_encode($data, JSON_THROW_ON_ERROR), "\n";
+}
+
+if (getenv('CODEX_API_KEY') !== false || getenv('OPENAI_API_KEY') !== false) {
+    touch(getenv('HOME') . '/api-override');
+}
+if ($argv[1] === 'login') {
+    fwrite(STDERR, "Logged in using ChatGPT\n");
+    exit(0);
+}
+if ($argv[1] === 'exec') {
+    stream_get_contents(STDIN);
+    send(['type' => 'item.completed', 'item' => ['type' => 'agent_message', 'text' => 'answer']]);
+    send(['type' => 'turn.completed']);
+    exit(0);
+}
+
+$reads = 0;
+while ($line = fgets(STDIN)) {
+    file_put_contents(getenv('HOME') . '/events', $line, FILE_APPEND);
+    $request = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+    $id = $request['id'] ?? null;
+    switch ($request['method'] ?? '') {
+        case 'initialize':
+            send(['id' => $id, 'result' => ['userAgent' => 'fixture']]);
+            break;
+        case 'account/read':
+            if (file_exists('signed-out') || (getenv('SWITCH_ACCOUNT') && ++$reads > 1)) {
+                putenv('ACCOUNT=apiKey');
+            }
+            send(['id' => $id, 'result' => ['account' => ['type' => getenv('ACCOUNT') ?: 'chatgpt']]]);
+            break;
+        case 'thread/start':
+        case 'thread/resume':
+            send(['id' => $id, 'result' => ['thread' => ['id' => 'thread-a']]]);
+            break;
+        case 'turn/start':
+            send(['id' => $id, 'result' => ['turn' => ['id' => 'turn-a']]]);
+            $params = ['threadId' => 'thread-a', 'turnId' => 'turn-a'];
+            $prompt = $request['params']['input'][0]['text'];
+            if ($prompt === 'print labels') {
+                send(['method' => 'item/tool/call', 'id' => 91, 'params' => $params + [
+                    'tool' => 'exec', 'arguments' => ['command' => 'printf "shutdown label"'],
+                ]]);
+                send(['method' => 'item/tool/call', 'id' => 92, 'params' => $params + [
+                    'tool' => 'exec', 'arguments' => ['language' => 'php', 'command' => 'echo "legacy label";'],
+                ]]);
+                break;
+            }
+            if ($prompt === 'delegate') {
+                send(['method' => 'item/tool/call', 'id' => 92, 'params' => $params + [
+                    'tool' => 'spawn_agent', 'arguments' => ['prompt' => 'slow child'],
+                ]]);
+                break;
+            }
+            if ($prompt === 'slow child') {
+                touch('started');
+                $deadline = microtime(true) + 15;
+                while (!file_exists('release') && microtime(true) < $deadline) {
+                    usleep(20000);
+                }
+            }
+            send(['method' => 'item/tool/call', 'id' => 91, 'params' => $params + [
+                'tool' => 'read_file', 'arguments' => ['path' => 'note.txt'],
+            ]]);
+            send(['method' => 'item/tool/call', 'id' => 92, 'params' => $params + [
+                'tool' => 'delete_file', 'arguments' => ['path' => 'note.txt'],
+            ]]);
+            break;
+        case '':
+            if ($id === 92) {
+                send(['method' => 'item/completed', 'params' => $params + [
+                    'item' => ['type' => 'agentMessage', 'text' => $prompt === 'slow child' ? 'child result' : 'answer'],
+                ]]);
+                send(['method' => 'turn/completed', 'params' => [
+                    'threadId' => 'thread-a', 'turn' => ['id' => 'turn-a', 'status' => 'completed'],
+                ]]);
+            }
+    }
+}

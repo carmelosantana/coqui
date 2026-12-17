@@ -33,6 +33,7 @@ final class ReactCliRuntime implements CliRuntimeInterface
 
     public function __construct(
         private readonly ?ProcessCancellationToken $cancellationToken = null,
+        private readonly ?string $workspace = null,
     ) {}
 
     public function isAvailable(string $binary): bool
@@ -70,7 +71,7 @@ final class ReactCliRuntime implements CliRuntimeInterface
         $command = $this->buildCommand($request);
         $timeout = $request->timeout ?? CoquiDefaults::HTTP_MAX_TIMEOUT_SECONDS;
 
-        $process = new ReactProcess($command, null, null);
+        $process = new ReactProcess($command, $this->workspace, $request->binary === 'codex' ? CodexSession::subscriptionEnvironment() : null);
         $process->start();
 
         $this->writeStdin($process, $request->stdin);
@@ -147,7 +148,7 @@ final class ReactCliRuntime implements CliRuntimeInterface
     {
         $timeout = $request->timeout ?? CoquiDefaults::HTTP_MAX_TIMEOUT_SECONDS;
 
-        $process = new ReactProcess($command, null, null);
+        $process = new ReactProcess($command, $this->workspace, $request->binary === 'codex' ? CodexSession::subscriptionEnvironment() : null);
         $deferred = new Deferred();
         $stdout = '';
         $stderr = '';
