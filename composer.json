@@ -1,6 +1,6 @@
 {
   "name": "coquibot/coqui",
-  "description": "Personal operating system — lightweight agent runtime with multi-model orchestration and persistent sessions",
+  "description": "Lightweight, subscription-first PHP agent harness for the terminal",
   "type": "project",
   "license": "MIT",
   "authors": [
@@ -10,33 +10,21 @@
   ],
   "require": {
     "php": "^8.4",
-    "ext-dom": "*",
     "ext-mbstring": "*",
     "ext-pdo_sqlite": "*",
-    "ext-xml": "*",
-    "carmelosantana/coqui-toolkit-images": "^0.1",
-    "carmelosantana/php-agents": "^0.23",
+    "carmelosantana/php-agents": "^0.24.2",
     "carmelosantana/php-pathhelper": "^0.1",
-    "coquibot/coqui-toolkit-mod-manager": "^0.1",
-    "dragonmantank/cron-expression": "^3.0",
-    "league/commonmark": "^2.10.7",
-    "opis/json-schema": "^2.3",
     "react/async": "^4",
     "react/child-process": "^0.6",
-    "react/http": "^1.11",
     "symfony/console": "^8.0",
-    "symfony/http-client": "^8.1.11",
-    "yethee/tiktoken": "^1.0"
+    "symfony/http-client": "^8.1.15"
   },
   "require-dev": {
     "pestphp/pest": "^5.0",
     "phpstan/phpstan": "^2.0"
   },
   "suggest": {
-    "ext-gd": "Recommended for bundled image previews in coqui-toolkit-images and for release or Docker build parity",
-    "ext-xdebug": "Recommended for optional profiling, Xdebug-backed coverage runs, and step debugging during performance investigations",
-    "ext-pcntl": "Required for background task cancellation via SIGTERM",
-    "ext-posix": "Required for background task process management"
+    "ext-xdebug": "Recommended for optional profiling, Xdebug-backed coverage runs, and step debugging during performance investigations"
   },
   "autoload": {
     "psr-4": {
@@ -45,8 +33,7 @@
   },
   "autoload-dev": {
     "psr-4": {
-      "CoquiBot\\Coqui\\Tests\\": "tests/",
-      "CoquiBot\\Coqui\\Tests\\Conformance\\": "tests/conformance/"
+      "CoquiBot\\Coqui\\Tests\\": "tests/"
     },
     "exclude-from-classmap": [
       "tests/Unit/Config/ToolkitDiscoveryTest.php"
@@ -63,15 +50,10 @@
     }
   },
   "scripts": {
-    "generate:model-defaults": "@php scripts/generate-model-defaults.php --write",
     "regen-docs": "@php scripts/generate-documentation-index.php",
-    "sync-spec": "@php scripts/sync-spec.php",
     "test": "pest",
-    "conformance": "pest tests/conformance",
     "test:coverage": "@php scripts/test-coverage.php",
     "test:profile": "@php scripts/test-profile.php",
-    "test-bash": "bash tests/bash/launcher-sigint-test.sh && bash tests/bash/launcher-default-mode-test.sh && bash tests/bash/mock-install-test.sh",
-    "lint-bash": "shellcheck bin/coqui tests/bash/launcher-sigint-test.sh tests/bash/launcher-default-mode-test.sh tests/bash/mock-install-test.sh scripts/build.sh scripts/ci-test.sh scripts/mock-install.sh scripts/sync-workspace-toolkits.sh",
     "analyse": "phpstan analyse --memory-limit=512M"
   },
   "minimum-stability": "dev",

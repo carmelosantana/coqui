@@ -13,8 +13,8 @@ use CoquiBot\Coqui\Contract\CoquiDefaults;
  * Combines the path resolution logic from php-agents' FilesystemToolkit (mount-aware
  * sandbox) with the atomic write and EOL detection from the code-edit toolkit.
  *
- * All file operations go through resolvePath() to prevent directory traversal.
- * Write operations additionally check mount read-only status.
+ * Host mode uses the workspace as the initial directory.
+ * Sandboxed operations additionally check mount read-only status.
  */
 final readonly class FileSystemOperations
 {
@@ -29,6 +29,7 @@ final readonly class FileSystemOperations
     public function __construct(
         private string $rootPath,
         private array $allowedPaths = [],
+        private bool $sandbox = true,
     ) {
         $real = realpath($this->rootPath);
         $this->realRoot = $this->normalizePath($real !== false ? $real : $this->rootPath);
@@ -164,7 +165,6 @@ final readonly class FileSystemOperations
     {
         $path = $this->resolvePath($relativePath);
         $this->guardReadOnly($path, $relativePath);
-        $this->guardWriteProtected($path, $relativePath);
 
         $dir = dirname($path);
         if (!is_dir($dir)) {
@@ -212,7 +212,6 @@ final readonly class FileSystemOperations
     {
         $path = $this->resolvePath($relativePath);
         $this->guardReadOnly($path, $relativePath);
-        $this->guardWriteProtected($path, $relativePath);
 
         $dir = dirname($path);
         if (!is_dir($dir)) {
@@ -236,7 +235,6 @@ final readonly class FileSystemOperations
     {
         $path = $this->resolvePath($relativePath);
         $this->guardReadOnly($path, $relativePath);
-        $this->guardWriteProtected($path, $relativePath);
 
         if (!file_exists($path)) {
             throw FileSystemException::fileNotFound($relativePath);
@@ -260,7 +258,6 @@ final readonly class FileSystemOperations
     {
         $path = $this->resolvePath($relativePath);
         $this->guardReadOnly($path, $relativePath);
-        $this->guardWriteProtected($path, $relativePath);
 
         if (is_dir($path)) {
             return; // Already exists
@@ -289,8 +286,6 @@ final readonly class FileSystemOperations
         $srcPath = $this->resolvePath($source);
         $dstPath = $this->resolvePath($destination);
         $this->guardReadOnly($dstPath, $destination);
-        $this->guardSecretContainer($srcPath, $source);
-        $this->guardWriteProtectedContainer($dstPath, $destination);
 
         if (!file_exists($srcPath)) {
             throw FileSystemException::fileNotFound($source);
@@ -323,9 +318,6 @@ final readonly class FileSystemOperations
         $dstPath = $this->resolvePath($destination);
         $this->guardReadOnly($srcPath, $source);
         $this->guardReadOnly($dstPath, $destination);
-        $this->guardSecretContainer($srcPath, $source);
-        $this->guardWriteProtectedContainer($srcPath, $source);
-        $this->guardWriteProtectedContainer($dstPath, $destination);
 
         if (!file_exists($srcPath)) {
             throw FileSystemException::fileNotFound($source);
@@ -436,10 +428,6 @@ final readonly class FileSystemOperations
             $subPath = substr($item->getPathname(), $srcLen + 1);
             $target = $dstPath . '/' . $subPath;
 
-            if ($this->isSecretPath($item->getPathname())) {
-                throw FileSystemException::protectedPath($srcDisplay . '/' . $subPath);
-            }
-
             if ($item->isDir()) {
                 if (!is_dir($target)) {
                     if (!@mkdir($target, CoquiDefaults::DIRECTORY_MODE, true)) {
@@ -500,11 +488,14 @@ final readonly class FileSystemOperations
      */
     public function resolvePath(string $relativePath): string
     {
+        if (!$this->sandbox) {
+            return $this->isAbsolutePath($relativePath) ? $relativePath : $this->realRoot . '/' . $relativePath;
+        }
         $normalized = $this->normalizePath($relativePath);
 
         // Absolute path — validate directly against sandbox boundaries
         if ($this->isAbsolutePath($normalized)) {
-            return $this->guardSecret($this->resolveAbsolutePath($normalized, $relativePath), $relativePath);
+            return $this->resolveAbsolutePath($normalized, $relativePath);
         }
 
         // Relative path — canonicalize segments to prevent traversal
@@ -523,7 +514,7 @@ final readonly class FileSystemOperations
         $canonicalized = implode('/', $resolved);
         $path = rtrim($this->normalizePath($this->rootPath), '/') . '/' . $canonicalized;
 
-        return $this->guardSecret($this->validateResolvedPath($path, $relativePath), $relativePath);
+        return $this->validateResolvedPath($path, $relativePath);
     }
 
     /**
@@ -615,6 +606,15 @@ final readonly class FileSystemOperations
      */
     public function resolveGlob(string $pattern): array
     {
+        if (!$this->sandbox && ($this->isAbsolutePath($pattern) || str_starts_with($pattern, '../'))) {
+            $absolute = $this->resolvePath($pattern);
+            if (!str_contains($absolute, '**')) {
+                return glob($absolute, GLOB_NOSORT | GLOB_BRACE) ?: [];
+            }
+            $prefix = substr($absolute, 0, strcspn($absolute, '*?[{'));
+            $base = str_ends_with($prefix, '/') ? rtrim($prefix, '/') ?: '/' : dirname($prefix);
+            return $this->resolveGlobRecursive($absolute, $base);
+        }
         $pattern = ltrim($pattern, "/\\");
 
         // If the pattern contains **, use recursive matching
@@ -628,7 +628,7 @@ final readonly class FileSystemOperations
 
         return array_values(array_filter(
             $matches,
-            fn(string $path): bool => $this->isWithinSandbox($path) && !$this->isSecretPath($path),
+            fn(string $path): bool => $this->isWithinSandbox($path),
         ));
     }
 
@@ -640,7 +640,7 @@ final readonly class FileSystemOperations
      *
      * @return string[] Matching absolute paths, capped at MAX_GLOB_RESULTS.
      */
-    private function resolveGlobRecursive(string $pattern): array
+    private function resolveGlobRecursive(string $pattern, ?string $base = null): array
     {
         $matches = [];
         $searchRoots = [$this->normalizePath($this->rootPath)];
@@ -650,7 +650,7 @@ final readonly class FileSystemOperations
             $searchRoots[] = $this->normalizePath($allowed['realPath']);
         }
 
-        foreach ($searchRoots as $searchRoot) {
+        foreach ($base === null ? $searchRoots : [$base] as $searchRoot) {
             if (!is_dir($searchRoot)) {
                 continue;
             }
@@ -659,7 +659,7 @@ final readonly class FileSystemOperations
                 $iterator = new \RecursiveIteratorIterator(
                     new \RecursiveDirectoryIterator(
                         $searchRoot,
-                        \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::FOLLOW_SYMLINKS,
+                        \FilesystemIterator::SKIP_DOTS,
                     ),
                     \RecursiveIteratorIterator::SELF_FIRST,
                 );
@@ -673,10 +673,10 @@ final readonly class FileSystemOperations
                 }
 
                 $absolutePath = $file->getPathname();
-                $relativePath = $this->makeRelative($absolutePath);
+                $relativePath = $base === null ? $this->makeRelative($absolutePath) : $absolutePath;
 
                 if (fnmatch($pattern, $relativePath, FNM_PATHNAME)) {
-                    if ($this->isWithinSandbox($absolutePath) && !$this->isSecretPath($absolutePath)) {
+                    if ($this->isWithinSandbox($absolutePath)) {
                         $matches[] = $absolutePath;
                     }
                 }
@@ -698,7 +698,7 @@ final readonly class FileSystemOperations
 
         $real = $this->normalizePath($real);
 
-        return $this->isWithinBasePath($real, $this->realRoot) || $this->isUnderAllowedPath($real);
+        return !$this->sandbox || $this->isWithinBasePath($real, $this->realRoot) || $this->isUnderAllowedPath($real);
     }
 
     /**
@@ -806,95 +806,9 @@ final readonly class FileSystemOperations
      */
     private function guardReadOnly(string $absolutePath, string $displayPath): void
     {
-        if ($this->isReadOnlyMountPath($absolutePath)) {
+        if ($this->sandbox && $this->isReadOnlyMountPath($absolutePath)) {
             throw FileSystemException::readOnlyMount($displayPath);
         }
-    }
-
-    /**
-     * @throws FileSystemException If $absolutePath is a protected secret.
-     */
-    private function guardSecret(string $absolutePath, string $displayPath): string
-    {
-        if ($this->isSecretPath($absolutePath)) {
-            throw FileSystemException::protectedPath($displayPath);
-        }
-
-        return $absolutePath;
-    }
-
-    /**
-     * @throws FileSystemException If copying or moving $absolutePath would carry a secret along.
-     */
-    private function guardWriteProtectedContainer(string $absolutePath, string $displayPath): void
-    {
-        $relative = $this->rootRelative($absolutePath);
-        if ($relative !== null && ProtectedWorkspacePaths::containsWriteProtected($relative)) {
-            throw FileSystemException::protectedPath($displayPath);
-        }
-    }
-
-    /**
-     * @throws FileSystemException If $absolutePath is a write-protected control file.
-     */
-    private function guardWriteProtected(string $absolutePath, string $displayPath): void
-    {
-        if ($this->isWriteProtectedPath($absolutePath)) {
-            throw FileSystemException::protectedPath($displayPath);
-        }
-    }
-
-    /**
-     * True when $absolutePath (after resolving symlinks) is write-protected
-     * under the sandbox root — see ProtectedWorkspacePaths.
-     */
-    public function isWriteProtectedPath(string $absolutePath): bool
-    {
-        $relative = $this->rootRelative($absolutePath);
-
-        return $relative !== null && ProtectedWorkspacePaths::isWriteProtected($relative);
-    }
-
-    private function guardSecretContainer(string $absolutePath, string $displayPath): void
-    {
-        $relative = $this->rootRelative($absolutePath);
-        if ($relative !== null && ProtectedWorkspacePaths::containsSecret($relative)) {
-            throw FileSystemException::protectedPath($displayPath);
-        }
-    }
-
-    /**
-     * True when $absolutePath (after resolving symlinks) is a protected secret
-     * under the sandbox root — see ProtectedWorkspacePaths.
-     */
-    public function isSecretPath(string $absolutePath): bool
-    {
-        $relative = $this->rootRelative($absolutePath);
-
-        return $relative !== null && ProtectedWorkspacePaths::isSecret($relative);
-    }
-
-    /**
-     * The path relative to the sandbox root after resolving symlinks (the
-     * parent's, when the path itself does not exist yet), or null when it
-     * lies outside the root (a mount).
-     */
-    private function rootRelative(string $absolutePath): ?string
-    {
-        $real = realpath($absolutePath);
-        if ($real === false) {
-            $parent = realpath(dirname($absolutePath));
-            $real = $parent !== false ? $parent . '/' . basename($absolutePath) : $absolutePath;
-        }
-
-        $real = $this->normalizePath($real);
-        foreach ([$this->realRoot, $this->normalizePath($this->rootPath)] as $base) {
-            if ($this->isWithinBasePath($real, $base)) {
-                return ltrim(substr($real, strlen(rtrim($base, '/'))), '/');
-            }
-        }
-
-        return null;
     }
 
     private function normalizePath(string $path): string

@@ -1,12 +1,12 @@
 ###############################################################################
 # Coqui — Base Compose
 #
-# Runs Coqui as the launcher-managed app in a container.
+# Runs Coqui as the CLI in a container.
 # Connects to Ollama on the host machine via host.docker.internal.
 #
 # Usage:
-#   docker compose run --rm coqui                    # launcher-managed REPL + API
-#   docker compose run --rm coqui --auto-approve     # unattended mode
+#   docker compose run --rm coqui                    # interactive terminal
+#   docker compose run --rm coqui -p "List files"    # one prompt
 #   docker compose run --rm coqui --help             # CLI help
 #
 # NOTE: Use `docker compose run` (not `up`) for the interactive launcher entrypoint.
@@ -14,7 +14,7 @@
 
 services:
   # ===========================================================================
-  # Coqui — Personal Operating System
+  # Coqui — Terminal agent harness
   # ===========================================================================
   coqui:
     build:
@@ -29,12 +29,9 @@ services:
     stdin_open: true
     tty: true
     volumes:
-      # Source code — bind-mounted for live editing
-      - .:/app
-
       # Workspace — named volume persists session data, bot packages, and workspace state
       # COQUI_WORKSPACE env var tells BootManager to use this path instead of ~/.coqui/.workspace
-      - coqui_workspace:/app/.workspace
+      - coqui_workspace:/app/workspace
 
       # User config — mount if present (create openclaw.json first)
       # Uncomment below or use: docker compose run -v ./openclaw.json:/app/openclaw.json:ro coqui

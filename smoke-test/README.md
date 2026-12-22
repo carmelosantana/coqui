@@ -1,1 +1,0 @@
-# coqui-onboard/smoke-test

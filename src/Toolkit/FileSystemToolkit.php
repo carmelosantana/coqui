@@ -24,8 +24,7 @@ use CoquiBot\Coqui\Support\FileSystemOperations;
  * Unified filesystem toolkit providing file CRUD, surgical edits, and edit history.
  *
  * Read tools are always available. Write and edit tools are gated by the readOnly flag
- * (set for child agents with readonly access levels). All mutating operations record
- * edit history with backup for undo support.
+ * (set for child agents with readonly access levels). Edit history is optional.
  */
 final class FileSystemToolkit implements ToolkitInterface
 {
@@ -47,8 +46,10 @@ final class FileSystemToolkit implements ToolkitInterface
         array $allowedPaths = [],
         private readonly ?EditHistory $history = null,
         private readonly int $retentionDays = CoquiDefaults::EDIT_HISTORY_RETENTION_DAYS,
+        private readonly bool $extendedEdits = true,
+        bool $sandbox = true,
     ) {
-        $this->fs = new FileSystemOperations($workspacePath, $allowedPaths);
+        $this->fs = new FileSystemOperations($workspacePath, $allowedPaths, $sandbox);
     }
 
     /** @return ToolInterface[] */
@@ -68,6 +69,9 @@ final class FileSystemToolkit implements ToolkitInterface
 
         // Write tools
         $tools[] = $this->writeFileTool();
+        if (!$this->extendedEdits) {
+            return [...$tools, $this->replaceInFileTool(), $this->deleteFileTool()];
+        }
         $tools[] = $this->createDirTool();
         $tools[] = $this->deleteFileTool();
         $tools[] = $this->copyTool();
@@ -173,7 +177,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'read_file',
             description: 'Read the contents of a file. Use optional `from` and `to` (1-based, inclusive) to read a specific line range. Returns numbered lines, total line count, and truncation indicator.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new NumberParameter('from', 'Start line number (1-based, inclusive).', integer: true, minimum: 1, required: false),
                 new NumberParameter('to', 'End line number (1-based, inclusive).', integer: true, minimum: 1, required: false),
             ],
@@ -235,7 +239,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'list_dir',
             description: 'List directory contents. Returns entries with [f] (file) or [d] (directory) prefix. Defaults to workspace root.',
             parameters: [
-                new StringParameter('path', 'Directory path relative to workspace. Defaults to root.', required: false),
+                new StringParameter('path', 'Directory path, absolute or relative to workspace. Defaults to root.', required: false),
                 new BoolParameter('recursive', 'List recursively. Default false.', required: false),
                 new NumberParameter('max_depth', 'Maximum recursion depth (1–10). Default 3. Only used when recursive is true.', required: false, integer: true),
             ],
@@ -314,7 +318,7 @@ final class FileSystemToolkit implements ToolkitInterface
     {
         return new Tool(
             name: 'search_files',
-            description: 'Search for files matching a glob pattern within the workspace. Supports ** for recursive directory traversal. Returns a list of matching file paths.',
+            description: 'Search for files matching a glob pattern. Supports ** for recursive directory traversal. Returns a list of matching file paths.',
             parameters: [
                 new StringParameter('pattern', 'Glob pattern. Use ** to match any directory depth (e.g. "src/**/*.php", "**/*Controller.php", "*.json").'),
             ],
@@ -349,7 +353,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'file_info',
             description: 'Get metadata about a file or directory: size, type, last modified, permissions.',
             parameters: [
-                new StringParameter('path', 'File or directory path relative to workspace.'),
+                new StringParameter('path', 'File or directory path, absolute or relative to workspace.'),
             ],
             callback: fn(array $args): ToolResult => $this->executeFileInfo($args),
         );
@@ -404,9 +408,9 @@ final class FileSystemToolkit implements ToolkitInterface
     {
         return new Tool(
             name: 'write_file',
-            description: 'Create or overwrite a file with the given content. Parent directories are created automatically. Edit history is recorded for existing files. Prefer surgical edit tools over write_file for targeted changes.',
+            description: 'Create or overwrite a file with the given content. Parent directories are created automatically. Prefer surgical edit tools over write_file for targeted changes.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new StringParameter('content', 'Full file content to write.'),
             ],
             callback: fn(array $args): ToolResult => $this->executeWriteFile($args),
@@ -447,7 +451,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'create_dir',
             description: 'Create a directory recursively. No-op if it already exists.',
             parameters: [
-                new StringParameter('path', 'Directory path relative to workspace.'),
+                new StringParameter('path', 'Directory path, absolute or relative to workspace.'),
             ],
             callback: fn(array $args): ToolResult => $this->executeCreateDir($args),
         );
@@ -471,9 +475,9 @@ final class FileSystemToolkit implements ToolkitInterface
     {
         return new Tool(
             name: 'delete_file',
-            description: 'Delete a file. Cannot delete directories. Edit history is recorded.',
+            description: 'Delete a file. Cannot delete directories.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
             ],
             callback: fn(array $args): ToolResult => $this->executeDeleteFile($args),
         );
@@ -510,8 +514,8 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'copy_file',
             description: 'Copy a file or directory to a new location. Automatically handles recursive directory copies. Creates destination parent directories. Returns the count of items copied.',
             parameters: [
-                new StringParameter('source', 'Source path relative to workspace (file or directory).'),
-                new StringParameter('destination', 'Destination path relative to workspace.'),
+                new StringParameter('source', 'Source path, absolute or relative to workspace (file or directory).'),
+                new StringParameter('destination', 'Destination path, absolute or relative to workspace.'),
             ],
             callback: fn(array $args): ToolResult => $this->executeCopy($args),
         );
@@ -540,8 +544,8 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'move',
             description: 'Move (rename) a file or directory to a new location. Automatically handles recursive directory moves. Gated: requires user confirmation.',
             parameters: [
-                new StringParameter('source', 'Source path relative to workspace (file or directory).'),
-                new StringParameter('destination', 'Destination path relative to workspace.'),
+                new StringParameter('source', 'Source path, absolute or relative to workspace (file or directory).'),
+                new StringParameter('destination', 'Destination path, absolute or relative to workspace.'),
             ],
             callback: fn(array $args): ToolResult => $this->executeMove($args),
         );
@@ -585,7 +589,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'replace_in_file',
             description: 'Replace text or regex matches in a file. Returns the number of replacements made. Use `is_regex: true` for PCRE patterns.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new StringParameter('search', 'Text or PCRE regex pattern to find.'),
                 new StringParameter('replace', 'Replacement text. Supports backreferences ($1, $2) when using regex.'),
                 new BoolParameter('is_regex', 'Treat search as a PCRE regex pattern. Default false.', required: false),
@@ -662,7 +666,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'insert_before',
             description: 'Insert content before lines matching an anchor pattern. By default inserts before the first match.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new StringParameter('anchor', 'Text or regex pattern to match target lines.'),
                 new StringParameter('content', 'Content to insert before each matched line. Trailing newline is added automatically.'),
                 new BoolParameter('is_regex', 'Treat anchor as a PCRE regex. Default false.', required: false),
@@ -687,7 +691,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'insert_after',
             description: 'Insert content after lines matching an anchor pattern. By default inserts after the first match.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new StringParameter('anchor', 'Text or regex pattern to match target lines.'),
                 new StringParameter('content', 'Content to insert after each matched line. Trailing newline is added automatically.'),
                 new BoolParameter('is_regex', 'Treat anchor as a PCRE regex. Default false.', required: false),
@@ -781,7 +785,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'replace_block',
             description: 'Replace everything between (and including) start_marker and end_marker with new content. Useful for replacing function bodies, regions between comments, etc.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new StringParameter('start_marker', 'Text or regex matching the start of the region.'),
                 new StringParameter('end_marker', 'Text or regex matching the end of the region.'),
                 new StringParameter('new_content', 'Replacement content for the entire region (markers inclusive).'),
@@ -866,7 +870,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'remove_lines',
             description: 'Remove a contiguous range of lines from a file. Lines are 1-based, inclusive.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new NumberParameter('from', 'First line to remove (1-based).', integer: true, minimum: 1),
                 new NumberParameter('to', 'Last line to remove (1-based, inclusive).', integer: true, minimum: 1),
                 new BoolParameter('dry_run', 'Preview changes without writing. Returns a unified diff. Default false.', required: false),
@@ -930,7 +934,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'write_lines',
             description: 'Overwrite a contiguous range of lines with new content. Lines are 1-based, inclusive. The new content replaces lines from→to.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new NumberParameter('from', 'First line to replace (1-based).', integer: true, minimum: 1),
                 new NumberParameter('to', 'Last line to replace (1-based, inclusive).', integer: true, minimum: 1),
                 new StringParameter('content', 'New content for the line range. Use newlines to span multiple lines.'),
@@ -1149,7 +1153,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'indent_lines',
             description: 'Adjust indentation of a line range. Use "indent" to add indentation or "outdent" to remove it.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new NumberParameter('from', 'First line (1-based).', integer: true, minimum: 1),
                 new NumberParameter('to', 'Last line (1-based, inclusive).', integer: true, minimum: 1),
                 new EnumParameter('direction', 'Whether to indent or outdent.', ['indent', 'outdent']),
@@ -1240,7 +1244,7 @@ final class FileSystemToolkit implements ToolkitInterface
             name: 'append_to_file',
             description: 'Append content to the end of a file. Creates the file if it does not exist.',
             parameters: [
-                new StringParameter('path', 'File path relative to workspace.'),
+                new StringParameter('path', 'File path, absolute or relative to workspace.'),
                 new StringParameter('content', 'Content to append.'),
             ],
             callback: fn(array $args): ToolResult => $this->executeAppendToFile($args),

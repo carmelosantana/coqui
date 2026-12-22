@@ -26,3 +26,5 @@
 /openclaw-ollama.json export-ignore
 /openclaw-openai.json export-ignore
 /openclaw-xai.json    export-ignore
+
+/docs/superpowers/     export-ignore

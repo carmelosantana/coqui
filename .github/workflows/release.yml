@@ -23,7 +23,7 @@ jobs:
         with:
           php-version: '8.4'
           extensions: pdo_sqlite, mbstring, curl, xml, zip, gd, pcntl
-          tools: composer:v2.9.8
+          tools: composer:v2.11.4
           coverage: none
 
       - name: Get Composer cache directory
@@ -65,7 +65,7 @@ jobs:
         with:
           php-version: '8.4'
           extensions: pdo_sqlite, mbstring, curl, xml, zip, gd, pcntl
-          tools: composer:v2.9.8
+          tools: composer:v2.11.4
           coverage: none
 
       - name: Extract version from tag
@@ -113,7 +113,6 @@ jobs:
       - name: Install production dependencies
         working-directory: BUILD/coqui
         run: |
-          rm -f composer.lock
           composer install \
             --no-dev \
             --classmap-authoritative \
@@ -168,7 +167,7 @@ jobs:
         working-directory: BUILD/coqui
         run: |
           echo "--- Version check ---"
-          php bin/coqui --version
+          bin/coqui --version
           echo ""
           echo "--- File count ---"
           find . -type f | wc -l

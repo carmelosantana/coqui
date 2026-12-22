@@ -16,11 +16,11 @@ set -euo pipefail
 
 # ─── Colors ───────────────────────────────────────────────────────────────────
 
-BOLD="\033[1m"
-GREEN="\033[32m"
-YELLOW="\033[33m"
-RED="\033[31m"
-RESET="\033[0m"
+BOLD=$'\033[1m'
+GREEN=$'\033[32m'
+YELLOW=$'\033[33m'
+RED=$'\033[31m'
+RESET=$'\033[0m'
 
 step()  { echo -e "\n${BOLD}${GREEN}▸ $1${RESET}"; }
 info()  { echo -e "  ${GREEN}✓${RESET} $1"; }
@@ -28,28 +28,26 @@ warn()  { echo -e "  ${YELLOW}⚠${RESET} $1"; }
 error() { echo -e "  ${RED}✗${RESET} $1" >&2; }
 die()   { error "$1"; exit 1; }
 
+artifact_size() {
+    printf '%d bytes' "$(wc -c < "$1")"
+}
+
 # ─── Parse arguments ─────────────────────────────────────────────────────────
 
 VERSION=""
-REFRESH_MODEL_DEFAULTS=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --version|-v)
             VERSION="$2"
             shift 2
             ;;
-        --refresh-model-defaults)
-            REFRESH_MODEL_DEFAULTS=1
-            shift
-            ;;
         --help|-h)
-            echo "Usage: $0 [--version VERSION] [--refresh-model-defaults]"
+            echo "Usage: $0 [--version VERSION]"
             echo ""
             echo "Build a production-ready Coqui release package."
             echo ""
             echo "Options:"
             echo "  --version, -v    Version string (e.g. 0.0.1). Default: auto-detect from git tag."
-            echo "  --refresh-model-defaults  Refresh provider-backed curated model catalogs before packaging."
             echo "  --help, -h       Show this help message."
             exit 0
             ;;
@@ -97,12 +95,6 @@ if [[ "$(printf '%s\n' "8.4" "${PHP_VERSION}" | sort -V | head -n1)" != "8.4" ]]
 fi
 
 info "git, php ${PHP_VERSION}, composer, zip, tar — all present"
-
-if [[ "${REFRESH_MODEL_DEFAULTS}" == "1" ]]; then
-    step "Refreshing provider-backed model defaults"
-    php scripts/generate-model-defaults.php --write
-    info "Model defaults refreshed"
-fi
 
 # ─── Setup directories ───────────────────────────────────────────────────────
 
@@ -165,10 +157,6 @@ step "Installing production dependencies"
 
 (
     cd "${STAGE_DIR}"
-
-    # Remove lock file so composer resolves fresh with --no-dev
-    # (the lock may include dev dependencies)
-    rm -f composer.lock
 
     composer install \
         --no-dev \
@@ -252,7 +240,7 @@ step "Creating archives"
     rm -f "${DIST_DIR}/${ARTIFACT_BASE}.zip"
     zip -qr "${DIST_DIR}/${ARTIFACT_BASE}.zip" coqui/
 )
-ZIP_SIZE=$(du -h "${DIST_DIR}/${ARTIFACT_BASE}.zip" | cut -f1)
+ZIP_SIZE=$(artifact_size "${DIST_DIR}/${ARTIFACT_BASE}.zip")
 info "ZIP: ${DIST_DIR}/${ARTIFACT_BASE}.zip (${ZIP_SIZE})"
 
 # tar.gz
@@ -260,7 +248,7 @@ info "ZIP: ${DIST_DIR}/${ARTIFACT_BASE}.zip (${ZIP_SIZE})"
     cd "${BUILD_DIR}"
     tar -czf "${DIST_DIR}/${ARTIFACT_BASE}.tar.gz" coqui/
 )
-TAR_SIZE=$(du -h "${DIST_DIR}/${ARTIFACT_BASE}.tar.gz" | cut -f1)
+TAR_SIZE=$(artifact_size "${DIST_DIR}/${ARTIFACT_BASE}.tar.gz")
 info "tar.gz: ${DIST_DIR}/${ARTIFACT_BASE}.tar.gz (${TAR_SIZE})"
 
 # ─── Generate checksums ──────────────────────────────────────────────────────
@@ -286,12 +274,12 @@ step "Build complete"
 echo ""
 echo "  Artifacts:"
 for f in "${DIST_DIR}/${ARTIFACT_BASE}"*; do
-    SIZE=$(du -h "${f}" | cut -f1)
+    SIZE=$(artifact_size "${f}")
     echo "    $(basename "${f}") (${SIZE})"
 done
 echo ""
 echo "  Verify:"
-echo "    ${BOLD}cd BUILD && php coqui/bin/coqui --version${RESET}"
+echo "    ${BOLD}cd BUILD && coqui/bin/coqui --version${RESET}"
 echo ""
 echo "  Install:"
 echo "    ${BOLD}tar xzf ${DIST_DIR}/${ARTIFACT_BASE}.tar.gz -C /opt${RESET}"

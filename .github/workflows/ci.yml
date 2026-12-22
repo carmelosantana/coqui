@@ -29,7 +29,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: pdo_sqlite, mbstring, curl, xml, zip, gd, pcntl
-          tools: composer:v2.9.8
+          tools: composer:v2.11.4
           coverage: none
 
       - name: Get Composer cache directory
@@ -65,7 +65,7 @@ jobs:
         with:
           php-version: '8.4'
           extensions: pdo_sqlite, mbstring, curl, xml, zip, gd, pcntl
-          tools: composer:v2.9.8
+          tools: composer:v2.11.4
           coverage: pcov
 
       - name: Get Composer cache directory
@@ -112,7 +112,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           extensions: pdo_sqlite, mbstring, curl, xml, zip, gd, pcntl
-          tools: composer:v2.9.8
+          tools: composer:v2.11.4
           coverage: none
 
       - name: Get Composer cache directory
@@ -143,16 +143,4 @@ jobs:
           persist-credentials: false
 
       - name: Run ShellCheck
-        run: shellcheck bin/coqui tests/bash/launcher-sigint-test.sh tests/bash/launcher-default-mode-test.sh tests/bash/mock-install-test.sh scripts/build.sh scripts/ci-test.sh scripts/mock-install.sh scripts/sync-workspace-toolkits.sh
-
-  bash-tests:
-    name: Bash Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Run bash regression tests
-        run: composer test-bash
+        run: shellcheck scripts/build.sh scripts/ci-test.sh

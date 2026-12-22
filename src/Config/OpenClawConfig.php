@@ -33,7 +33,7 @@ final class OpenClawConfig implements ConfigInterface
 
         $data = json_decode($json, true, CoquiDefaults::JSON_DECODE_DEPTH, JSON_THROW_ON_ERROR);
 
-        return new self($data);
+        return new self($data, realpath($path) ?: $path);
     }
 
     /**
@@ -47,11 +47,18 @@ final class OpenClawConfig implements ConfigInterface
     /**
      * @param array<string, mixed> $data
      */
-    private function __construct(array $data)
+    private function __construct(array $data, public readonly ?string $path = null)
     {
         $this->data = $data;
         $this->buildAliasMap();
         $this->buildModelDefinitions();
+    }
+
+    public function withSandbox(): self
+    {
+        $copy = clone $this;
+        $copy->data['tools']['sandbox'] = true;
+        return $copy;
     }
 
     public function get(string $key, mixed $default = null): mixed
@@ -94,51 +101,6 @@ final class OpenClawConfig implements ConfigInterface
         $primary = $this->get('agents.defaults.model.primary', '');
 
         return is_string($primary) ? $primary : '';
-    }
-
-    public function getDefaultPersona(): ?string
-    {
-        $persona = $this->get('agents.defaults.persona');
-
-        if (!is_string($persona)) {
-            return null;
-        }
-
-        $persona = strtolower(trim($persona));
-
-        return $persona !== '' ? $persona : null;
-    }
-
-    /**
-     * Get fallback model strings, ordered by priority.
-     *
-     * @return string[]
-     */
-    public function getFallbacks(): array
-    {
-        $fallbacks = $this->get('agents.defaults.model.fallbacks', []);
-
-        return is_array($fallbacks) ? $fallbacks : [];
-    }
-
-    /**
-     * Get the utility model string for cheap single-shot tasks
-     * (titles, summarization, memory compression).
-     *
-     * Resolution: openclaw.json → COQUI_UTILITY_MODEL env → empty string.
-     * Empty string signals the caller to fall through to role-based resolution.
-     */
-    public function getUtilityModel(): string
-    {
-        $model = $this->get('agents.defaults.model.utility', '');
-
-        if (is_string($model) && $model !== '') {
-            return $model;
-        }
-
-        $env = getenv('COQUI_UTILITY_MODEL');
-
-        return is_string($env) && $env !== '' ? $env : '';
     }
 
     public function getImageModel(): ?string
@@ -189,42 +151,6 @@ final class OpenClawConfig implements ConfigInterface
             static fn(mixed $value): bool => $value !== null,
         );
     }
-
-    /**
-     * Get the maximum iteration cap for background tasks.
-     *
-     * This is a per-task safety limit that prevents any single background
-     * task from running indefinitely. Configurable via openclaw.json.
-     */
-    public function getBackgroundTaskMaxIterations(): int
-    {
-        $value = $this->get('agents.defaults.backgroundTaskMaxIterations');
-
-        if (is_int($value) && $value >= 1) {
-            return $value;
-        }
-
-        return CoquiDefaults::BACKGROUND_TASK_MAX_ITERATIONS;
-    }
-
-    /**
-     * Get code review configuration.
-     *
-     * @return array{enabled: bool, maxRounds: int, autoIterate: bool}
-     */
-    public function getCodeReviewConfig(): array
-    {
-        $enabled = $this->get('agents.defaults.codeReview.enabled');
-        $maxRounds = $this->get('agents.defaults.codeReview.maxRounds');
-        $autoIterate = $this->get('agents.defaults.codeReview.autoIterate');
-
-        return [
-            'enabled' => is_bool($enabled) ? $enabled : CoquiDefaults::CODE_REVIEW_ENABLED,
-            'maxRounds' => is_int($maxRounds) && $maxRounds >= 1 ? $maxRounds : CoquiDefaults::CODE_REVIEW_MAX_ROUNDS,
-            'autoIterate' => is_bool($autoIterate) ? $autoIterate : CoquiDefaults::CODE_REVIEW_AUTO_ITERATE,
-        ];
-    }
-
     public function getProviderConfig(string $provider): array
     {
         $config = $this->get("models.providers.{$provider}", []);
@@ -273,53 +199,6 @@ final class OpenClawConfig implements ConfigInterface
 
         return false;
     }
-
-    /**
-     * Get notification system configuration.
-     *
-     * @return array{
-     *     enabled: bool,
-     *     replDisplayLimit: int,
-     *     promptInjectionLimit: int,
-     *     retentionHours: array{informational: int, actionable: int},
-     *     automation: array{enabled: bool, processTickSeconds: int, reclaimTickSeconds: int, leaseSeconds: int, batchSize: int, maxAttempts: int, retryDelaySeconds: int}
-     * }
-     */
-    public function getNotificationConfig(): array
-    {
-        $enabled = $this->get('agents.defaults.notifications.enabled');
-        $replLimit = $this->get('agents.defaults.notifications.replDisplayLimit');
-        $promptLimit = $this->get('agents.defaults.notifications.promptInjectionLimit');
-        $retInfoHours = $this->get('agents.defaults.notifications.retentionHours.informational');
-        $retActionHours = $this->get('agents.defaults.notifications.retentionHours.actionable');
-        $automationEnabled = $this->get('agents.defaults.notifications.automation.enabled');
-        $processTickSeconds = $this->get('agents.defaults.notifications.automation.processTickSeconds');
-        $reclaimTickSeconds = $this->get('agents.defaults.notifications.automation.reclaimTickSeconds');
-        $leaseSeconds = $this->get('agents.defaults.notifications.automation.leaseSeconds');
-        $batchSize = $this->get('agents.defaults.notifications.automation.batchSize');
-        $maxAttempts = $this->get('agents.defaults.notifications.automation.maxAttempts');
-        $retryDelaySeconds = $this->get('agents.defaults.notifications.automation.retryDelaySeconds');
-
-        return [
-            'enabled' => is_bool($enabled) ? $enabled : CoquiDefaults::NOTIFICATION_ENABLED,
-            'replDisplayLimit' => is_int($replLimit) && $replLimit >= 1 ? $replLimit : CoquiDefaults::NOTIFICATION_REPL_DISPLAY_LIMIT,
-            'promptInjectionLimit' => is_int($promptLimit) && $promptLimit >= 1 ? $promptLimit : CoquiDefaults::NOTIFICATION_PROMPT_INJECTION_LIMIT,
-            'retentionHours' => [
-                'informational' => is_int($retInfoHours) && $retInfoHours >= 1 ? $retInfoHours : CoquiDefaults::NOTIFICATION_RETENTION_INFORMATIONAL_HOURS,
-                'actionable' => is_int($retActionHours) && $retActionHours >= 1 ? $retActionHours : CoquiDefaults::NOTIFICATION_RETENTION_ACTIONABLE_HOURS,
-            ],
-            'automation' => [
-                'enabled' => is_bool($automationEnabled) ? $automationEnabled : CoquiDefaults::NOTIFICATION_AUTOMATION_ENABLED,
-                'processTickSeconds' => is_int($processTickSeconds) && $processTickSeconds >= 1 ? $processTickSeconds : CoquiDefaults::NOTIFICATION_AUTOMATION_PROCESS_TICK_SECONDS,
-                'reclaimTickSeconds' => is_int($reclaimTickSeconds) && $reclaimTickSeconds >= 1 ? $reclaimTickSeconds : CoquiDefaults::NOTIFICATION_AUTOMATION_RECLAIM_TICK_SECONDS,
-                'leaseSeconds' => is_int($leaseSeconds) && $leaseSeconds >= 1 ? $leaseSeconds : CoquiDefaults::NOTIFICATION_AUTOMATION_LEASE_SECONDS,
-                'batchSize' => is_int($batchSize) && $batchSize >= 1 ? $batchSize : CoquiDefaults::NOTIFICATION_AUTOMATION_BATCH_SIZE,
-                'maxAttempts' => is_int($maxAttempts) && $maxAttempts >= 1 ? $maxAttempts : CoquiDefaults::NOTIFICATION_AUTOMATION_MAX_ATTEMPTS,
-                'retryDelaySeconds' => is_int($retryDelaySeconds) && $retryDelaySeconds >= 1 ? $retryDelaySeconds : CoquiDefaults::NOTIFICATION_AUTOMATION_RETRY_DELAY_SECONDS,
-            ],
-        ];
-    }
-
     private function buildAliasMap(): void
     {
         $models = $this->get('agents.defaults.models', []);
@@ -366,49 +245,4 @@ final class OpenClawConfig implements ConfigInterface
             }
         }
     }
-
-    /**
-     * Get the budget exit threshold (0.0–1.0).
-     *
-     * When context window usage reaches this percentage, the agent enters
-     * a wrap-up window and exits with BudgetExhausted. 0.0 = disabled.
-     */
-    public function getBudgetExitThreshold(): float
-    {
-        $value = $this->get('agents.defaults.context.budgetExitThreshold');
-
-        if (is_numeric($value)) {
-            $float = (float) $value;
-            if ($float >= 0.0 && $float <= 1.0) {
-                return $float;
-            }
-        }
-
-        return CoquiDefaults::BUDGET_EXIT_THRESHOLD;
-    }
-
-    /**
-     * Get the number of wrap-up iterations after budget threshold is reached.
-     */
-    public function getBudgetExitWrapUpIterations(): int
-    {
-        $value = $this->get('agents.defaults.context.budgetExitWrapUpIterations');
-
-        if (is_int($value) && $value >= 1) {
-            return $value;
-        }
-
-        return CoquiDefaults::BUDGET_EXIT_WRAP_UP_ITERATIONS;
-    }
-
-    /**
-     * Whether prior history should be emitted as a system-prompt section instead of replayed messages.
-     */
-    public function useConversationHistoryInSystemPrompt(): bool
-    {
-        $value = $this->get('agents.defaults.context.conversationHistoryInSystemPrompt');
-
-        return is_bool($value) ? $value : CoquiDefaults::CONVERSATION_HISTORY_IN_SYSTEM_PROMPT;
-    }
-
 }
