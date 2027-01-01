@@ -72,15 +72,15 @@ make docker-api PORT=3000    # API only
 |--------|-------|---------|-------------|
 | `--port` | | `3300` | Port to listen on |
 | `--host` | | `127.0.0.1` | Host to bind to. Use `0.0.0.0` for network access. Also configurable via `COQUI_API_HOST` env var |
-| `--config` | `-c` | `./openclaw.json` | Path to openclaw.json config |
-| `--workdir` | `-w` | Current directory | Working directory (project root) |
+| `--config` | `-c` | Workspace `openclaw.json` | Path to openclaw.json config |
+| `--workdir` | | Current directory | Working directory (project root) |
 | `--workspace` | | Config/default | Workspace directory (overrides config resolution). Also configurable via `COQUI_WORKSPACE` env var |
-| `--unsafe` | | `false` | Disable script sanitization (dangerous) |
+| `--unsafe` | | `false` | Disable script sanitization (dangerous). Also configurable via `COQUI_UNSAFE=true` |
 | `--cors-origin` | | none without a key, `*` with one | Allowed CORS origins (comma-separated) |
 
 ## Authentication
 
-When an API key is configured, all requests (except `GET /api/v1/health` and `OPTIONS`) must include the key in the `Authorization` header.
+When an API key is configured, all requests (except `GET /api/v1/health` and `OPTIONS`) must include the key in the `Authorization` header. An installed toolkit can add its own public routes, such as a webhook receiver, which also work without the key (see [TOOLKIT-EXTENSIBILITY.md](TOOLKIT-EXTENSIBILITY.md#api-features)).
 
 ```
 Authorization: Bearer <your-api-key>
@@ -320,7 +320,7 @@ Liveness check. Does **not** require authentication.
 
 A session is a persistent conversation context. Messages and turns are scoped to a session.
 
-Persona-scoped sessions enforce a single active interactive conversation per persona. `POST /api/v1/sessions/resolve` keeps the newest active personaScoped session and archives/closes older duplicates automatically. `POST /api/v1/sessions` remains the fresh-conversation endpoint, but when a personaScoped session is already active it returns `409 conflict` until the client explicitly confirms closure of that active personaScoped session.
+Persona-scoped sessions enforce a single active interactive conversation per persona. `POST /api/v1/sessions/resolve` keeps the newest active persona-scoped session and archives/closes older duplicates automatically. `POST /api/v1/sessions` remains the fresh-conversation endpoint, but when a persona-scoped session is already active it returns `409 conflict` until the client explicitly confirms closure of that active persona-scoped session.
 
 Group sessions are orchestrator-managed interactive sessions identified by a normalized member composition. Create or resolve them by setting `group_enabled=true` and passing a `members` array. `POST /api/v1/sessions/resolve` reuses the active group session for the same member composition, while `POST /api/v1/sessions` forces a fresh one and returns `409 group_session_active` unless the client explicitly confirms closure of the conflicting active composition.
 
@@ -340,7 +340,7 @@ Session endpoints return the stored session row. Its fields are:
 | Field | Type | Description |
 |-------|------|-------------|
 | `id` | string | Session ID |
-| `persona_id` | string or `null` | Owning persona; `null` for unpersonaScoped and group sessions |
+| `persona_id` | string or `null` | Owning persona; `null` for sessions without a persona and for group sessions |
 | `model_role` | string | Role the session runs as |
 | `model` | string or `null` | Model override; `null` means inherit from the role |
 | `title` | string or `null` | Session title |
@@ -377,7 +377,7 @@ This endpoint is user-facing and only returns surfaced sessions (`visibility = v
 | `cursor` | string | unset | `next_cursor` from the previous page |
 | `status` | string | `"active"` | Filter by lifecycle state: `active`, `closed`, `archived`, or `all` |
 | `include_closed` | bool | `false` | Legacy alias for `status=all` when `status` is omitted |
-| `persona_id` | string | unset | Filter by persona scope. Use a persona name like `caelum`, or `none` for unpersonaScoped sessions only |
+| `persona_id` | string | unset | Filter by persona scope. Use a persona name like `caelum`, or `none` for sessions without a persona |
 
 The server pages over the 200 most recently updated sessions that match.
 
@@ -429,11 +429,11 @@ The server pages over the 200 most recently updated sessions that match.
 }
 ```
 
-`persona_id` echoes the filter (`"none"` for the unpersonaScoped filter, `null` when unfiltered). `counts` covers all surfaced sessions, not just this page. An unknown persona or status returns `400 validation_error`.
+`persona_id` echoes the filter (`"none"` for the no-persona filter, `null` when unfiltered). `counts` covers all surfaced sessions, not just this page. An unknown persona or status returns `400 validation_error`.
 
 Use `GET /api/v1/sessions?status=archived` to browse historical conversations without making them active again. Once you have a session ID, the normal read endpoints such as `GET /api/v1/sessions/{id}`, `GET /api/v1/sessions/{id}/messages`, and `GET /api/v1/sessions/{id}/turns` continue to work for archived history.
 
-Use `GET /api/v1/sessions?persona_id=caelum&status=all` to browse a single persona scope, or `GET /api/v1/sessions?persona_id=none&status=all` to browse only unpersonaScoped sessions.
+Use `GET /api/v1/sessions?persona_id=caelum&status=all` to browse a single persona scope, or `GET /api/v1/sessions?persona_id=none&status=all` to browse only sessions without a persona.
 
 #### `POST /api/v1/sessions`
 
@@ -466,7 +466,7 @@ Group-session requests use the same endpoint with a group scope instead of `pers
 |-------|------|----------|---------|-------------|
 | `model_role` | string | No | `"orchestrator"` | Role to resolve the model from config. Must be a known role the persona allows. |
 | `persona_id` | string | No | `null` | Personality persona name. Must match a `personas/{name}/soul.md` in the workspace. |
-| `group_enabled` | bool | No | `false` | When `true`, create a group session instead of a single-persona or unpersonaScoped session. Group sessions must use the `orchestrator` role and cannot take `persona_id`. |
+| `group_enabled` | bool | No | `false` | When `true`, create a group session instead of a single-persona session or one without a persona. Group sessions must use the `orchestrator` role and cannot take `persona_id`. |
 | `members` | array<string> | When `group_enabled=true` | — | Group member persona names. At least two, unique, known personas. Rejected when `group_enabled` is not `true`. |
 | `group_max_rounds` | int | No | `3` | Max same-turn coordination rounds for a group session. Minimum `1`. |
 | `confirm_close_active_persona_session` | bool | No | `false` | Required when `persona_id` already has an active interactive session and the client explicitly wants to close/archive it before starting a fresh one |
@@ -504,7 +504,7 @@ Create and resolve responses are the [session object](#session-object) plus:
 
 The example is trimmed; the full field set is in [Session object](#session-object). A group session carries `group_enabled: 1`, its `group_composition_key`, `group_max_rounds`, and `group_members` entries such as `{"persona_id": "caelum", "order": 0, "joined_at": "..."}`.
 
-**Response `409`** — active personaScoped session must be confirmed first:
+**Response `409`** — active persona-scoped session must be confirmed first:
 
 ```json
 {
@@ -550,7 +550,7 @@ Resolve the latest interactive session for a scope, or create one if none exists
 
 This mirrors REPL startup behavior:
 
-- Omit `persona_id` to target the unpersonaScoped interactive session pool.
+- Omit `persona_id` to target the no-persona interactive session pool.
 - Pass `persona_id` to target a persona-specific interactive session pool.
 - Hidden worker sessions are excluded from ordinary reuse.
 - If multiple active interactive sessions exist for the same persona, Coqui keeps the newest one and archives/closes the older duplicates before responding.
@@ -577,7 +577,7 @@ Group-session resolve requests use the same endpoint:
 | Field | Type | Required | Default | Description |
 |-------|------|----------|---------|-------------|
 | `model_role` | string | No | `"orchestrator"` | Role used only when a new session must be created. A reused session keeps its role unless the persona no longer allows it, in which case it falls back to `orchestrator`. |
-| `persona_id` | string | No | `null` | Personality persona scope. Omit to resolve the unpersonaScoped session pool. |
+| `persona_id` | string | No | `null` | Personality persona scope. Omit to resolve the no-persona session pool. |
 | `group_enabled` | bool | No | `false` | When `true`, resolve the group-session pool for the supplied member composition. |
 | `members` | array<string> | When `group_enabled=true` | — | Group member persona names. Order is normalized, so the same set resolves the same active session. |
 | `group_max_rounds` | int | No | `3` | Used only when a new group session must be created. Existing sessions keep their stored round cap. |
@@ -982,7 +982,7 @@ To stop a turn, close the connection (this also applies to `?stream=false`). The
 
 When `attachments` are provided, each `content_ref` is resolved from the content-addressed store and attached to the message. Image blobs (JPEG, PNG, GIF, WebP) are sent to the LLM as vision content. Text and document blobs are read and injected as context blocks in the prompt. An unknown `content_ref` is rejected with `404 content_not_found`; an entry without a string `content_ref` is rejected with `400 validation_error`.
 
-Closed sessions reject new prompts with `409 session_closed`. The same read-only guard also applies to message deletion and the other session-scoped mutation endpoints. This gives clients a clean handoff state after a personaScoped conversation has been archived and closed.
+Closed sessions reject new prompts with `409 session_closed`. The same read-only guard also applies to message deletion and the other session-scoped mutation endpoints. This gives clients a clean handoff state after a persona-scoped conversation has been archived and closed.
 
 **Query Parameters**
 
@@ -2638,7 +2638,7 @@ A project is a lightweight named working scope backed by a workspace directory (
 
 These routes are registered only when the server has a project store, which a normal boot provides.
 
-A project record has `id`, `title`, `slug`, `description`, `status` (`active`, `completed`, or `archived`), `created_at`, and `updated_at`. Single-project responses wrap it as `{"project": {...}}`; the list returns `{"projects": [...], "count": n}`, and delete returns its own confirmation.
+A project record has `id`, `title`, `slug`, `description`, `status` (`active`, `completed`, or `archived`), `directory` (its path inside the workspace), `created_at`, and `updated_at`. Single-project responses wrap it as `{"project": {...}}`; the list returns `{"projects": [...], "count": n}`, and delete returns its own confirmation.
 
 #### `GET /api/v1/projects`
 
@@ -4253,7 +4253,7 @@ List audit entries across all sessions, filtered and paginated. Entries are orde
 {
   "entries": [
     {
-      "id": 128,
+      "id": "128",
       "session_id": "sess_123",
       "turn_id": "turn_456",
       "tool_name": "shell",
@@ -4853,7 +4853,7 @@ With an API key, the server includes CORS headers on all responses and by defaul
 coqui --api-only --cors-origin "http://localhost:3000,https://myapp.com"
 ```
 
-Preflight `OPTIONS` requests are handled automatically with a `204` response.
+Preflight `OPTIONS` requests are handled automatically with a `204` response. Browser requests may send the headers `Content-Type`, `Authorization`, and `Accept`. Other headers, including `Idempotency-Key`, `If-Match`, and `Last-Event-ID`, are not in the allowed list, so cross-origin browser code cannot use them.
 
 ## Safety
 
@@ -4918,8 +4918,8 @@ The `/mcp` REPL command itself comes from the optional `coquibot/coqui-toolkit-m
 | `/loops pause <id>` | `POST /api/v1/loops/{id}/pause` | Pauses a running loop |
 | `/loops resume <id>` | `POST /api/v1/loops/{id}/resume` | Resumes a paused loop |
 | `/loops stop <id>` | `POST /api/v1/loops/{id}/stop` | Cancels a running or paused loop |
-| `/loops skip-stage <id>` | `POST /api/v1/loops/{id}/skip-stage` | Skips the current blocked stage and reopens the loop |
-| `/loops retry <id> <iterationId>` | `POST /api/v1/loops/{id}/iterations/{iterationId}/retry` | Retries the latest failed iteration |
+| loop skip-stage (API only) | `POST /api/v1/loops/{id}/skip-stage` | Skips the current blocked stage and reopens the loop |
+| loop retry (API only) | `POST /api/v1/loops/{id}/iterations/{iterationId}/retry` | Retries the latest failed iteration |
 | `/schedules` | `GET /api/v1/schedules` | Lists schedules |
 | `/schedules status <id>` | `GET /api/v1/schedules/{id}` | Shows schedule details |
 | `/schedules enable <id>` | `POST /api/v1/schedules/{id}/enable` | Enables a mutable schedule |

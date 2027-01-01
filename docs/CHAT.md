@@ -29,6 +29,8 @@ For a normal turn, the provider sees context in this order:
 
 This means the summary is injected before the preserved recent conversation, and the current user message is still the last message in the provider payload.
 
+If `agents.defaults.context.conversationHistoryInSystemPrompt` is on (off by default), the earlier turns are also added to the end of the system prompt as a `## Conversation History` section. They are still replayed as messages too.
+
 ## Main Components
 
 | Component | Responsibility |
@@ -287,7 +289,7 @@ The core chat assembly path is the same in both modes. The differences are mostl
 | Turn execution | Synchronous in the REPL process | Started by the API server and streamed through SSE |
 | Observer | `EscCancellationObserver` in the REPL (the one-shot `coqui run` CLI uses `TerminalObserver`) | Turns run in a child process observed by `TurnProcessObserver`, which persists events that the SSE endpoints poll and re-emit via `SseStream` |
 | Chat-context assembly | Same `AgentRunner` and `AbstractAgent` flow | Same `AgentRunner` and `AbstractAgent` flow |
-| Background execution | REPL can create tasks but does not execute them | API server executes tasks, loops, and schedules |
+| Background execution | REPL lists and cancels tasks, and can start loops; it does not execute them | API server executes tasks, loops, and schedules |
 
 For standard prompt turns, the ordering of system prompt, history, summary, preserved recent messages, and current input is the same in both modes.
 

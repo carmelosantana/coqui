@@ -92,7 +92,7 @@ The runtime wires exactly one responder into the `ask_user` tool for a given exe
 | Responder | Active when | Behavior |
 | --- | --- | --- |
 | `InteractiveQuestionResponder` | REPL turn | Renders the question synchronously via the console and block-waits for a valid answer. Always resolves inline. |
-| `SuspendingQuestionResponder` | Interactive HTTP API turn (runs in a `turn:run` child process) | Persists the question, emits a `question` SSE turn-event, then block-polls the database for the answer the REST answer endpoint records. Bounded by a timeout and an optional cancellation token so a never-answered question cannot hang. |
+| `SuspendingQuestionResponder` | Interactive HTTP API turn (runs in a `turn:run` child process) | Persists the question, emits a `question` SSE turn-event, then block-polls the database for the answer the REST answer endpoint records. Bounded by a 30-minute timeout and an optional cancellation token so a never-answered question cannot hang. |
 | `DefaultingQuestionResponder` | Loop stage / background task | Auto-answers with the agent's `suggested` best-guess answer and logs it — no interactive prompt. Loops never block on a question. |
 
 If no responder is wired for a context, the `ask_user` tool is simply not present — existing loops and turns that never call `ask_user` are unaffected.
@@ -101,7 +101,11 @@ If no responder is wired for a context, the `ask_user` tool is simply not presen
 
 A loop or background task runs unattended, so an `ask_user` call from a stage **never blocks**. The `DefaultingQuestionResponder` auto-answers with the agent's `suggested` best-guess answer, persists both the asked and answered records for audit, and the stage continues without interruption. This is why `suggested` is required: it is the answer that will actually be taken when no operator is present.
 
-An operator can still list and answer pending questions over the REST surface (`GET /api/v1/sessions/{id}/questions`, `POST /api/v1/sessions/{id}/questions/{questionId}/answer`) — both CORE authenticated — but a loop stage does not wait for them. See [API.md](API.md) for the endpoint shapes.
+## Answering over the API
+
+A client that receives a `question` event on a turn's SSE stream answers it with `POST /api/v1/sessions/{id}/turns/{turnId}/answer`. It returns `404` when the turn has no question, `409` when it was already answered, and `422` when the answer is not valid.
+
+An operator can also list and answer pending questions over the REST surface (`GET /api/v1/sessions/{id}/questions`, `POST /api/v1/sessions/{id}/questions/{questionId}/answer`) — both CORE authenticated — but a loop stage does not wait for them. See [API.md](API.md) for the endpoint shapes.
 
 ## Audit trail
 

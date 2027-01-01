@@ -20,10 +20,10 @@ A **persona** is a directory under `personas/` in the workspace containing a `so
 - Optional role overrides in `personas/{name}/roles/*.md` replace workspace role files for that persona only.
 - Optional `samples/responses/` directory holds example responses for fidelity verification.
 - All child agents spawned during the session also receive the persona's identity preamble.
-- Memories saved during a personaScoped session are tagged with the persona ID. Persona-tagged memories are only visible to that persona; untagged (legacy) memories remain visible to all.
+- Memories saved during a persona-scoped session are tagged with the persona ID. Persona-tagged memories are only visible to that persona; untagged (legacy) memories remain visible to all.
 - Persona startup and `/persona` switching reuse the most recent active interactive session for that persona when available, and create one only when needed.
 - Coqui enforces a single active interactive session per persona. If duplicate active sessions are found for a persona during startup or `/persona` switching, Coqui keeps the newest one and archives/closes the older duplicates.
-- Starting `/new` while a persona is active warns that the current personaScoped conversation will be summarized, have memories extracted, and then be archived/closed before the fresh personaScoped session begins.
+- Starting `/new` while a persona is active warns that the current persona-scoped conversation will be summarized, have memories extracted, and then be archived/closed before the fresh persona-scoped session begins.
 
 > **Leaner prompts:** The default (no-persona) soul and base prompts are deliberately lean — identity, values, and workflow, without tone/voice or emotional-calibration guidance. A persona's `soul.md` *replaces* that default, so a verbose persona soul reintroduces persona text. For the leanest possible prompt, keep the persona `soul.md` short, omit `backstory.md`/`context/`, or stub `soul`/`backstory`/`context` via `preferences.json` `prompt_sections` (see below).
 
@@ -196,10 +196,11 @@ Files are sorted alphabetically. Only `.md` files are included.
 
 **The backstory generator moved out of core.** Coqui core no longer ships source-file ingestion for `backstory.md`. Previously, a `backstory/` source directory (with `.txt`, `.md`, `.json`, `.yaml`, `.csv`, `.sql`, OpenDocument, OOXML, `.xml`, `.rtf`, code files, and optionally `.docx`/`.pdf`/`.html` via the `coqui-toolkit-backstory-formats` mod) was discovered, extracted, and assembled into `backstory.md` automatically, with change detection (`.backstory-manifest.json`) and startup auto-regeneration, plus `/backstory`, `/backstory generate`, and `/backstory failed` REPL commands and matching HTTP routes.
 
-All of that — `backstory/` ingestion, the extractor pipeline, `/backstory` and its subcommands, startup auto-regeneration, and the backstory HTTP routes — has moved to the optional **`coqui-toolkit-backstory`** package. Install it to keep source-file ingestion:
+All of that — `backstory/` ingestion, the extractor pipeline, `/backstory` and its subcommands, startup auto-regeneration, and the backstory HTTP routes — has moved to the optional **`coqui-toolkit-backstory`** package. Install it to keep source-file ingestion, then restart Coqui:
 
 ```bash
-/mods install coquibot/coqui-toolkit-backstory
+cd ~/.coqui/.workspace
+composer require coquibot/coqui-toolkit-backstory
 ```
 
 `coqui-toolkit-backstory` absorbs the old `coqui-toolkit-backstory-formats` mod (which only added `.docx`/`.pdf`/`.html` extractors). If you previously installed `coqui-toolkit-backstory-formats`, install `coqui-toolkit-backstory` instead — it is not a dependency you need alongside it.
@@ -221,7 +222,7 @@ This means each persona builds its own memory layer on top of the shared base.
 
 ### `/persona [name|reset]`
 
-Switch the active personality persona. Coqui resumes that persona's last active interactive session when available, or creates one if needed. Resetting a persona returns to the unpersonaScoped interactive session pool.
+Switch the active personality persona. Coqui resumes that persona's last active interactive session when available, or creates one if needed. Resetting a persona returns to the no-persona interactive session pool.
 
 ```bash
 /persona caelum      # Switch to the "caelum" persona
@@ -284,7 +285,7 @@ You can configure a default startup persona in `openclaw.json`:
 
 When set, Coqui resumes the most recently active interactive session belonging to that persona — archiving any older active duplicates — or creates a new one if there is none. `.coqui-session` does not influence that selection; it only determines which status message is printed.
 
-Session selection is SQLite-backed: Coqui picks the most recently active interactive session for the requested scope. Plain startup with no persona uses the unpersonaScoped session pool, while personaScoped startup uses the matching persona pool. `.coqui-session` remains a convenience pointer for the currently attached session.
+Session selection is SQLite-backed: Coqui picks the most recently active interactive session for the requested scope. Plain startup with no persona uses the no-persona session pool, while startup with a persona uses the matching persona pool. `.coqui-session` remains a convenience pointer for the currently attached session.
 
 ## API
 
@@ -315,6 +316,10 @@ The `persona` field appears in session responses:
 }
 ```
 
+## Group Sessions
+
+Several personas can share one conversation. Start a group with `/group start <member1,member2,...>`. Every member answers a plain prompt; use `@name` to ask only one, or `@everyone` to ask all. See [COMMANDS.md](COMMANDS.md#agent--roles) for the full list of `/group` commands and [API.md](API.md) for group sessions over HTTP.
+
 ## Persona + Role Interaction
 
 Personas and roles are orthogonal:
@@ -326,11 +331,12 @@ When both are active, the persona's `soul.md` is prepended as an identity preamb
 
 Model selection follows this precedence:
 
-1. Persona role file model in `personas/{name}/roles/{role}.md`
-2. Workspace role file model in `roles/{role}.md`
-3. `agents.defaults.roles.{role}` in `openclaw.json`
-4. Persona `soul.md` frontmatter `model`
-5. Primary default model
+1. Model set on the session
+2. Persona role file model in `personas/{name}/roles/{role}.md`
+3. Workspace role file model in `roles/{role}.md`
+4. `agents.defaults.roles.{role}` in `openclaw.json`
+5. Persona `soul.md` frontmatter `model`
+6. Primary default model
 
 The same persona-aware role resolution is used for child agents and background tasks created from that session.
 
@@ -342,8 +348,8 @@ You (caelum, coder) [my-project]:
 
 ## Design Decisions
 
-- **Scoped session reuse**: Each persona keeps its own last-active interactive session stream, while unpersonaScoped usage keeps a separate unpersonaScoped stream. This lets users move between identities without losing their session history for each scope.
-- **Persona-scoped memories**: Memories saved during a personaScoped session are tagged with that persona. Each persona sees its own memories plus shared (untagged) ones. This prevents one persona's learned patterns from leaking into another's context.
+- **Scoped session reuse**: Each persona keeps its own last-active interactive session stream, while sessions without a persona keep a separate stream. This lets users move between identities without losing their session history for each scope.
+- **Persona-scoped memories**: Memories saved during a persona-scoped session are tagged with that persona. Each persona sees its own memories plus shared (untagged) ones. This prevents one persona's learned patterns from leaking into another's context.
 - **Persona ≠ Role**: Personas affect the soul/identity layer. Roles affect the capability/access layer. Both can be combined.
 - **Layered identity files**: soul.md defines who the persona is; backstory.md provides narrative continuity; context/*.md carries smaller supplementary notes; preferences.json tunes behavior. Keeping these separate lets each evolve independently.
 

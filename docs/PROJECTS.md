@@ -72,6 +72,7 @@ The `ProjectToolkit` provides the project tool surface:
 | `/projects` | List all projects (active project marked with `●`) |
 | `/projects active` | Filter to active projects |
 | `/projects completed` | Filter to completed projects |
+| `/projects archived` | Filter to archived projects |
 | `/projects <slug>` | Set as active project |
 | `/projects clear` | Unset active project |
 

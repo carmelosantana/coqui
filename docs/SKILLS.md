@@ -122,7 +122,7 @@ Present findings as a numbered list, grouped by severity:
 3. **Suggestion** — style improvements, readability
 ```
 
-3. Restart Coqui or create the skill while Coqui is running (the `coqui_skills(action: "create")` tool invalidates the cache automatically).
+3. Restart Coqui so it finds the new folder. Skills created with the `coqui_skills` tool do not need a restart.
 
 ## The SKILL.md Format
 
@@ -367,7 +367,7 @@ Instructions here...
 EOF
 ```
 
-Restart Coqui to trigger discovery, or use `coqui_skills(action: "list")` after a restart.
+Restart Coqui to trigger discovery, then check it with `coqui_skills(action: "list")`.
 
 ### From a Template
 
@@ -458,11 +458,13 @@ Skill names follow strict rules to ensure consistency and prevent conflicts:
 
 Coqui validates skills at multiple points:
 
-1. **Discovery time** — `SkillParser` checks frontmatter structure and required fields. Invalid skills are silently skipped (they don't break boot).
+1. **Discovery time** — only checks that the frontmatter can be read and has a `name` and a `description`. A skill that fails is silently skipped (it doesn't break boot). The name format, length limits, and unknown fields are not checked here.
 2. **Creation time** — `coqui_skills(action: "create")` validates the name format and field lengths before writing.
-3. **Manual validation** — Use `SkillParser::validate()` to check a skill directory against the spec.
+3. **Manual validation** — Use `SkillParser::validate()` to check a skill directory against the full spec.
 
 ### Validation Checks
+
+These are the rules of the full check:
 
 | Check | Rule |
 |---|---|
@@ -495,7 +497,7 @@ Lists all discovered skills with their names, descriptions, and paths.
 coqui_skills(action: "list")
 ```
 
-Returns a formatted list or "No skills installed." if the skills directory is empty.
+Returns a formatted list, or a message that no skills are installed.
 
 ### read
 
@@ -529,7 +531,33 @@ coqui_skills(action: "create",
 | `license` | No | License name (e.g. "MIT", "Apache-2.0") |
 | `compatibility` | No | Environment requirements (max 500 chars) |
 
-Additional actions: `update`, `disable`, `enable`, `remove` — see tool description for details.
+### update
+
+Changes the description, the instructions, or both. With `append: true` the new instructions are added to the end instead of replacing the old ones.
+
+```
+coqui_skills(action: "update", name: "my-skill", instructions: "## Extra step\n\n...", append: true)
+```
+
+An update rewrites the frontmatter and keeps only `name`, `description`, `license`, and `compatibility`. If your skill uses `metadata` or `allowed-tools`, edit `SKILL.md` by hand instead.
+
+### remove
+
+Deletes a skill permanently when you pass `purge: true`.
+
+```
+coqui_skills(action: "remove", name: "my-skill", purge: true)
+```
+
+### disable and enable
+
+`disable`, and `remove` without `purge`, rename the skill's folder to `<name>.disabled`; `enable` renames it back.
+
+> **Known issue in v0.0.35:** a disabled skill is still found and offered to the agent. To turn a skill off, move its folder out of `workspace/skills/` and restart Coqui.
+
+### In child agents
+
+Agents started with `spawn_agent` get four separate tools instead: `skill_list`, `skill_read`, `skill_create`, and `skill_update`.
 
 ## How Discovery Works
 
@@ -547,7 +575,10 @@ loadConfig → blacklist → initializeWorkspace → initializeMounts → discov
 The `discoverSkills` step:
 1. Creates a `SkillDiscovery` instance pointed at `workspace/skills/`
 2. Calls `ensureSkillsDir()` to create the directory if it doesn't exist
-3. `SkillDiscovery` is passed to `AgentRunner` → `OrchestratorAgent`
+3. Adds the skill folders of installed toolkit packages (declared as `extra.php-agents.skills`)
+4. `SkillDiscovery` is passed to `AgentRunner` → `OrchestratorAgent`
+
+A skill in your workspace replaces a package skill with the same name. Package skills are read-only: to change one, create a workspace skill with that name.
 
 ### System Prompt Injection
 
@@ -590,7 +621,7 @@ workspace/
 ### Cache Invalidation
 
 `SkillDiscovery` caches results after the first scan. The cache is invalidated:
-- When `coqui_skills(action: "create")` creates a new skill (calls `invalidateCache()`)
+- When `coqui_skills` creates or updates a skill (calls `invalidateCache()`)
 - On restart (a new `SkillDiscovery` instance is created)
 
 ## Best Practices
@@ -783,22 +814,21 @@ scripts/validate.sh <data-file> assets/schema.json
 
 ## Troubleshooting
 
-### Skill not appearing in skill_list
+### Skill not appearing in the list
 
 - Verify the directory is inside `workspace/skills/`
 - Check that `SKILL.md` exists (case-sensitive: `SKILL.md` preferred, `skill.md` accepted)
 - Ensure the frontmatter has both `name` and `description` fields
-- Confirm the `name` value matches the directory name exactly
 - Restart Coqui to trigger fresh discovery
 
 ### Skill not being activated
 
 - Check the `description` field — does it include keywords the user is likely to say?
 - The agent matches requests to descriptions. A vague description means fewer matches.
-- Use `skill_list` to verify the skill is discovered
+- Use `coqui_skills(action: "list")` to verify the skill is discovered
 - Explicitly ask the agent to use the skill: "Use the code-review skill to review this file"
 
-### Validation errors on skill_create
+### Validation errors when creating a skill
 
 - **"Name must be lowercase"** — Use only `a-z`, `0-9`, and `-`
 - **"Name must not start/end with a hyphen"** — Remove leading or trailing `-`
@@ -808,7 +838,7 @@ scripts/validate.sh <data-file> assets/schema.json
 
 ### SKILL.md parse errors
 
-- Frontmatter must start with `---` on the first line (no leading whitespace)
+- Frontmatter must start with `---`, before any other text
 - Frontmatter must end with `---` on its own line
 - YAML values with special characters should be quoted: `description: "Uses: colons and stuff"`
 - The `metadata` field must be a one-level-deep map of string keys to string values
@@ -819,7 +849,8 @@ scripts/validate.sh <data-file> assets/schema.json
 |---|---|
 | `src/Config/SkillParser.php` | Stateless parser — frontmatter extraction, YAML parsing, validation |
 | `src/Config/SkillDiscovery.php` | Boot-time scanning, caching, prompt summary generation |
-| `src/Toolkit/SkillToolkit.php` | Four tools: skill_list, skill_read, skill_create, skill_update |
+| `src/Tool/CoquiSkillsTool.php` | The main agent's `coqui_skills` tool |
+| `src/Toolkit/SkillToolkit.php` | Child agents' tools: skill_list, skill_read, skill_create, skill_update |
 | `src/Contract/SkillProperties.php` | Value object for parsed frontmatter fields |
 | `src/Exception/SkillParseException.php` | Parse failures (missing file, malformed frontmatter) |
 | `src/Exception/SkillNotFoundException.php` | Name resolution failures |

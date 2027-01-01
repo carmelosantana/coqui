@@ -26,6 +26,7 @@ All REPL commands start with `/`. Type `/help` during a session to see a quick r
 | --- | --- |
 | `/role` | Show the current active role |
 | `/role <name>` | Switch to a different role (e.g. `/role coder`) |
+| `/role reset` | Return to the `orchestrator` role |
 | `/role edit <name>` | Open a role file in `$EDITOR` for editing |
 | `/roles` | List all roles with template, update, and ignore status |
 | `/roles update [name]` | Apply pending built-in role updates |
@@ -35,10 +36,10 @@ All REPL commands start with `/`. Type `/help` during a session to see a quick r
 | `/persona <name>` | Switch to a personality persona. Coqui reuses the most recent active session for that persona, archives older duplicate active sessions if any exist, and creates a new one only when none remain active |
 | `/persona default` | Show the configured default startup persona |
 | `/persona default <name|none>` | Set or clear the default startup persona in `openclaw.json` |
-| `/persona reset` | Clear persona, revert to default identity (resumes the last unpersonaScoped session or creates one) |
+| `/persona reset` | Also `/persona none`. Clear persona, revert to default identity (resumes the last session without a persona or creates one) |
 | `/personas` | List all available personality personas |
 | `/group` | Show help, or show the current group session when the active session is group-enabled |
-| `/group status` | Show the active group session's members, round cap, and orchestrator role |
+| `/group status` | Also `/group members`. Show the active group session's members, round cap, and orchestrator role |
 | `/group start <member1,member2,...> [--rounds=N]` | Start or resume an orchestrator-managed group session for the requested member set |
 | `/group add <persona>` | Add one member to the current group session |
 | `/group remove <persona>` | Remove one member from the current group session |
@@ -86,7 +87,7 @@ When the active session is group-enabled, the REPL prompt shows the current memb
 | `/prompt` | Print the fully rendered system prompt with tool/toolkit/token counts plus file and folder breakdowns |
 | `/prompt export` | Export system prompt and tool schemas to a file in the workspace |
 
-> **`/backstory` moved out of core.** Source-file backstory generation and the `/backstory` command are provided by the optional `coqui-toolkit-backstory` package (`/mods install coquibot/coqui-toolkit-backstory`). Core treats `backstory.md` as a plain optional markdown file — see [docs/PERSONAS.md](PERSONAS.md#breaking-changes).
+> **`/backstory` moved out of core.** Source-file backstory generation and the `/backstory` command are provided by the optional [`coquibot/coqui-toolkit-backstory`](TOOLKITS.md#installing-a-toolkit) package. Core treats `backstory.md` as a plain optional markdown file — see [docs/PERSONAS.md](PERSONAS.md#breaking-changes).
 
 ### Images
 
@@ -176,6 +177,7 @@ Inspection commands in this section are user-facing. Mutation and lifecycle cont
 | `/loops paused` | List only paused loops |
 | `/loops completed` | List only completed loops |
 | `/loops failed` | List only failed loops |
+| `/loops blocked` | List only loops that are waiting for an operator |
 | `/loops cancelled` | List only cancelled loops |
 | `/loops start <definition> <goal>` | Advanced automation control: start a loop from a discovered definition with a goal |
 | `/loops definitions` | Show available loop definitions |
@@ -211,11 +213,19 @@ Options can be combined: `/summarize recent 5 focus "database schema"`.
 
 `/audit` is browse-only: it reads the audit log, which records approval decisions and questions — not all tool or API activity. Secrets are redacted at write time. For the full set of query filters use the HTTP API (`GET /api/v1/audit`; see [docs/API.md](API.md)).
 
-### Marketplace
+### Mods
 
-Marketplace management now lives in external toolkits.
+The public mods directory has closed. Install toolkits with Composer (see [Installing a Toolkit](TOOLKITS.md#installing-a-toolkit)) and put skills in the workspace's `skills/` folder (see [SKILLS.md](SKILLS.md)).
 
-Use the toolkit-owned `/mods` command for discovery and install flows, and the `mods_skills`, `mods_toolkits`, `mods`, `mods_publish`, and `mods_account` tool surfaces for agent-driven marketplace actions.
+Coqui still bundles the `/mods` command, which is useful for what you already have installed. `/mods search`, and installing or updating skills, need the closed directory and return an error.
+
+| Command | Description |
+| --- | --- |
+| `/mods installed` | List installed skills and toolkits |
+| `/mods skills` | List installed skills |
+| `/mods toolkits` | List installed toolkits |
+| `/mods update <vendor/package>` | Update a toolkit through Composer |
+| `/mods remove <name>` | Remove a toolkit (`vendor/package`) or permanently delete a skill (`name`) |
 
 ## CLI Commands
 
@@ -253,6 +263,7 @@ coqui run --continue           # Resume last session and auto-send "Continue."
 | `--config <path>` | `-c` | Path to `openclaw.json` |
 | `--new` | | Start a new session |
 | `--session <id>` | `-s` | Resume a specific session |
+| `--persona <name>` | | Resume or create the last active session for a persona. Cannot be combined with `--continue` or `--session` |
 | `--continue` | | Resume the last session and automatically send "Continue." as the first prompt |
 | `--workdir <path>` | | Working directory (project root). Default: current directory |
 | `--workspace <path>` | | Workspace directory (overrides config and default) |
@@ -292,7 +303,7 @@ coqui api --host 0.0.0.0 --port 8080  # Listen on all interfaces, port 8080
 | `--port <port>` | | Port to listen on. Default: `3300` |
 | `--host <host>` | | Host to bind to. Default: `127.0.0.1` |
 | `--config <path>` | `-c` | Path to `openclaw.json` |
-| `--workdir <path>` | `-w` | Working directory (project root) |
+| `--workdir <path>` | | Working directory (project root) |
 | `--workspace <path>` | | Workspace directory (overrides config and default) |
 | `--unsafe` | | Disable PHP script sanitization |
 | `--cors-origin <origins>` | | Allowed CORS origins, comma-separated. Default: none without an API key, `*` with one |
@@ -311,7 +322,6 @@ coqui setup --workdir /my/project  # Configure a specific project
 | Option | Short | Description |
 | --- | --- | --- |
 | `--workdir <path>` | | Working directory (project root) |
-| `--output <path>` | `-o` | Output path for `openclaw.json`. Default: `{workdir}/openclaw.json` |
 
 ### `coqui doctor`
 
@@ -361,6 +371,7 @@ coqui --api-only        # Start API only (foreground)
 coqui --wizard          # Run setup wizard directly
 coqui stop              # Stop all background services
 coqui stop-api          # Stop the background API only
+coqui cleanup           # Clean stale or conflicting Coqui processes
 coqui status            # Show which services are running
 ```
 

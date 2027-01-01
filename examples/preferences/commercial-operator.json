@@ -29,11 +29,9 @@
         "plan",
         "coder",
         "reviewer",
-        "evaluator",
         "title-generator"
       ],
       "deny": [
-        "learner",
         "philosopher",
         "identity-curator"
       ]

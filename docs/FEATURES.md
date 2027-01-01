@@ -60,9 +60,9 @@ Coqui also supports **automatic failover** — if the primary model fails with a
 **How it helps:** You never repeat yourself. Tell Coqui your deployment target or coding conventions once and it remembers across all future sessions.
 
 **How to use it:**
-- **Implicitly:** Converse normally — Coqui saves important facts automatically.
+- **Implicitly:** Converse normally — the agent can save important facts as it works. To extract memories after every turn as well, set `agents.defaults.memory.autoExtract` to `true` (off by default).
 - **Explicitly:** "Remember that I always use PHP 8.4" stores it immediately.
-- **Search:** The agent searches memory with `memory_search` and manages entries with `memory_save`, `memory_update`, `memory_delete`.
+- **Search:** The agent searches memory with `memory_search` and manages entries with `memory_save`, `memory_update`, `memory_forget`, and `memory_delete`.
 - **Bulk import:** Use `memory_import` to load a document file (identity scaffold, research notes, knowledge base) into searchable memory entries with configurable chunking, importance, and tags.
 - **Embeddings:** For semantic search, configure an embedding model in `openclaw.json` under `agents.defaults.memory.embeddingModel`.
 
@@ -114,12 +114,11 @@ For use cases that require preserving large identity scaffolds or long-running d
 
 **What it does:** Discover and load new toolkits from Composer packages at runtime. Toolkits declare their tools, credentials, and gated operations in `composer.json` — Coqui auto-discovers everything on boot.
 
-**How it helps:** Extend Coqui's capabilities without modifying source code. Install a GitHub toolkit, a browser toolkit, or any community package.
+**How it helps:** Extend Coqui's capabilities without modifying source code. Anyone can publish a toolkit as a normal Composer package.
 
 **How to use it:**
-- Tell Coqui: "Install the coqui-toolkit-brave-search package"
-- Or use the marketplace toolkit: `/mods search brave` → `/mods install carmelosantana/coqui-toolkit-brave-search`
-- Browse available packages at [agentcoqui.com](https://agentcoqui.com)
+- Install a toolkit in your workspace with Composer, for example `composer require coquibot/coqui-toolkit-brave-search` in `~/.coqui/.workspace`, then restart Coqui.
+- List what is installed with `/toolkits`.
 - See [TOOLKITS.md](TOOLKITS.md) for creating your own.
 
 ## <a id="mcp-support"></a> 🔌 MCP Support
@@ -148,9 +147,8 @@ For use cases that require preserving large identity scaffolds or long-running d
 **How it helps:** Encode your team's exact workflows — deployment procedures, git strategies, review checklists — and Coqui follows them precisely every time.
 
 **How to use it:**
-- Place `.md` files in `workspace/skills/` with the required frontmatter.
-- Install community skills via the marketplace toolkit: `/mods search <query>` and `/mods install owner/skill`.
-- The agent discovers and reads skills via `SkillToolkit`.
+- Put each skill in its own folder: `workspace/skills/<name>/SKILL.md`, with the required frontmatter.
+- Or ask Coqui to write one. It uses the `coqui_skills` tool to list, read, create, and update skills.
 - See [SKILLS.md](SKILLS.md) for the schema and best practices.
 
 ## <a id="scheduled-tasks"></a> ⏰ Scheduled Tasks
@@ -185,7 +183,7 @@ For use cases that require preserving large identity scaffolds or long-running d
 
 **How to use it:**
 - Start a loop: `loop_start(definition: "harness", goal: "Implement caching layer")`
-- Built-in definitions: `harness` (plan→coder→reviewer), `research` (explorer→coder→reviewer), `diverge-converge` (muse→philosopher→plan→coder→reviewer), `reflection` (explorer→philosopher→identity-curator→muse).
+- Built-in definitions: `harness` (plan→coder→reviewer), `goal-driven` (plan→coder), `research` (explorer→coder→reviewer), `diverge-converge` (muse→philosopher→plan→coder→reviewer), `reflection` (explorer→philosopher→identity-curator→muse).
 - Custom definitions: add JSON files to `workspace/loops/`.
 - Monitor: `/loops` in the REPL, `loop_status(id)` from the agent, or `GET /api/v1/loops/{id}` via API.
 - Control: pause, resume, or stop loops at any time.
@@ -203,30 +201,48 @@ In the interactive REPL, successful screenshot-producing tools can now render on
 
 ## <a id="cognitive-flexibility"></a> 🧠 Cognitive Flexibility
 
-**What it does:** Coqui supports both analytical and intuitive cognitive modes. Two creative roles — **muse** (divergent brainstorming) and **philosopher** (reflective synthesis) — complement the analytical roles. Sketch and hypothesis artifact types support rough ideation and testable ideas. Two new loop definitions — **diverge-converge** and **reflection** — encode whole-brain workflows.
+**What it does:** Coqui supports both analytical and intuitive cognitive modes. Two creative roles — **muse** (divergent brainstorming) and **philosopher** (reflective synthesis) — complement the analytical roles. Two loop definitions — **diverge-converge** and **reflection** — encode whole-brain workflows.
 
 **How it helps:** Not every problem benefits from immediate structure. Design challenges, open-ended research, and creative work benefit from divergent thinking before convergent execution. The muse generates many ideas without judgment; the philosopher finds meaning and asks questions that open new directions. Together they balance Coqui's analytical strengths with intuitive, associative thinking.
 
 **How to use it:**
-- **Brainstorm:** `/role muse` or `spawn_agent(role: "muse", task: "...")` for divergent ideation. The muse produces idea lists, alternative framings, and sketch artifacts.
-- **Reflect:** `/role philosopher` or `spawn_agent(role: "philosopher", task: "...")` for examining assumptions and finding patterns. The philosopher produces reflections, reframings, and hypothesis artifacts.
+- **Brainstorm:** `/role muse` or `spawn_agent(role: "muse", task: "...")` for divergent ideation. The muse produces idea lists and alternative framings.
+- **Reflect:** `/role philosopher` or `spawn_agent(role: "philosopher", task: "...")` for examining assumptions and finding patterns. The philosopher produces reflections and reframings.
 - **Creative pipeline:** `loop_start(definition: "diverge-converge", goal: "...")` runs muse → philosopher → plan → coder → reviewer — brainstorm first, then implement.
 - **Self-examination:** `loop_start(definition: "reflection", goal: "...")` runs explorer → philosopher → identity-curator → muse for periodic reflection on recent work.
-- **Sketch artifacts:** `artifact_create(type: "sketch", ...)` for rough ideas with no lifecycle pressure.
-- **Hypothesis artifacts:** `artifact_create(type: "hypothesis", ...)` for testable ideas with rationale.
 - **Phenomenological memory:** Save intuitive observations to the `phenomenological` memory area — "this approach feels brittle", "unexpected elegance here". These inform the identity-curator's developmental synthesis.
+
+## <a id="personas"></a> 🎭 Personas & Group Sessions
+
+**What it does:** A persona gives Coqui an identity: its own `soul.md`, optional backstory and context notes, preferences, and its own memories. A group session puts several personas in one conversation.
+
+**How it helps:** Keep separate assistants for separate kinds of work, each with its own voice, memories, and session history. Use a group when you want more than one point of view on the same question.
+
+**How to use it:**
+- Create a folder in `workspace/personas/<name>/` with a `soul.md` file.
+- Switch with `/persona <name>`, go back with `/persona reset`, and list them with `/personas`.
+- Start a group with `/group start <member1,member2>`. Everyone answers by default; `@name` asks one member.
+- See [PERSONAS.md](PERSONAS.md) for the file format and [COMMANDS.md](COMMANDS.md) for every `/group` command.
+
+## <a id="structured-questions"></a> ❓ Structured Questions
+
+**What it does:** With the `ask_user` tool, the agent asks you one question with set choices or free text, and waits for a valid answer.
+
+**How it helps:** The agent checks with you at a real decision point instead of guessing. Every question comes with a suggested answer, so loops and background tasks take that one and never get stuck.
+
+**How to use it:** Automatic in the REPL. API clients receive a `question` event and post the answer back. See [QUESTIONS.md](QUESTIONS.md).
 
 ## <a id="artifacts-and-plans"></a> 🗂️ Artifacts & Plan System
 
-**What it does:** Versioned artifacts that flow through a `draft` → `review` → `final` lifecycle. The `plan` role creates detailed implementation plans as artifacts, which are then handed off to the `coder` role for execution. Types include `code`, `document`, `config`, `plan`, `data`, `sketch` (rough ideation), `hypothesis` (testable ideas), and `other`.
+**What it does:** Saves work products as files in the workspace and keeps an index of them. The `plan` role creates detailed implementation plans as artifacts, which are then handed off to the `coder` role for execution. The types are `plan`, `document`, `code`, and `config`; loops also save each stage's result as `loop_output`.
 
-**How it helps:** Complex work gets a structured plan before anyone writes code. Plans are versioned, reviewable, and shareable between agents within a session. Sketch and hypothesis artifacts support creative exploration without lifecycle pressure — they can stay in draft indefinitely.
+**How it helps:** Complex work gets a structured plan before anyone writes code. Plans are plain files you can open and review, and every agent in the session can read them. Artifacts made while a project is active stay with that project.
 
 **How to use it:**
 - Switch to the plan role: `/role plan` and describe what you need.
-- The plan agent creates an artifact, iterates on it, and stages it to `final`.
+- The plan agent creates an artifact and updates it as you give feedback. Each update overwrites the file and raises its version number; you approve the plan in the conversation.
 - The coder reads the plan via `artifact_get` and follows it step by step.
-- See [ARTIFACTS.md](ARTIFACTS.md) for versioning, persistence, and cross-agent sharing.
+- See [ARTIFACTS.md](ARTIFACTS.md) for file locations, retention, and sharing between agents.
 
 ## <a id="projects"></a> 📁 Projects
 
@@ -246,7 +262,7 @@ In the interactive REPL, successful screenshot-producing tools can now render on
 **How it helps:** Dramatically reduces token usage. Instead of sending 50+ full tool schemas to the LLM, stub rarely-used toolkits so the LLM only fetches their details when needed.
 
 **How to use it:**
-- REPL: `/toolkits stub carmelosantana/coqui-toolkit-browser`
+- REPL: `/toolkits stub coquibot/coqui-toolkit-brave-search`
 - Per-tool: `/toolkits disable tool:spawn_agent`
 - API: `POST /api/v1/toolkits/visibility`
 - State persists in `workspace/toolkit-visibility.json`.
@@ -255,7 +271,7 @@ In the interactive REPL, successful screenshot-producing tools can now render on
 
 **What it does:** Declarative `toolkits:` field in role frontmatter controls which toolkits and tools are available to each role. Uses allow/deny pattern syntax evaluated left-to-right.
 
-**How it helps:** Keeps each role focused. The `plan` role can't access shell commands, the `reviewer` runs read-only, and the `explorer` can't spawn sub-agents.
+**How it helps:** Keeps each role focused. The `plan` role can't access shell commands, the `reviewer` can only run read-only shell commands, and the `explorer` can't spawn sub-agents.
 
 **How to use it:** Set the `toolkits` field in your role's `.md` file. See [ROLES.md](ROLES.md) for the pattern syntax and examples.
 
@@ -305,12 +321,12 @@ In the interactive REPL, successful screenshot-producing tools can now render on
 
 **What it does:** Fully asynchronous REST and SSE server powered by ReactPHP. Supports session management, message streaming, background tasks, scheduling, toolkit management, and more.
 
-**How it helps:** Build web dashboards, mobile apps, or headless automation that uses the same AI engine as the CLI.
+**How it helps:** Build your own integrations or headless automation on the same AI engine as the CLI.
 
 **How to use it:**
 - Start the full app: `coqui`
 - API only: `coqui --api-only` (default `127.0.0.1:3300`)
-- See [docs/COMMANDS.md](COMMANDS.md) for the full launcher flag reference.
+- See [COMMANDS.md](COMMANDS.md) for the full launcher flag reference.
 - See [API.md](API.md) for the full endpoint reference.
 
 ## <a id="persistent-sessions"></a> 💾 Persistent Sessions
@@ -377,19 +393,6 @@ coqui doctor --json       # Machine-readable output
 
 Child agents always get read-only mount access regardless of the mount's declared access level.
 
-## <a id="coqui-mods"></a> 🏪 Mods Marketplace
-
-**What it does:** External toolkit packages provide marketplace discovery, install, publish, and account flows for community mods.
-
-**How it helps:** Find and install capabilities with a single command. Browse what the community has built and extend Coqui without writing code.
-
-**How to use it:**
-- Search: `/mods search github`
-- Install: `/mods install carmelosantana/coqui-toolkit-brave-search`
-- Browse installed: `/mods installed`
-- Update all: `/mods update`
-- Web: [agentcoqui.com](https://agentcoqui.com)
-
 ## <a id="soul"></a> 🪶 Soul
 
 **What it does:** The `soul.md` file defines the orchestrator's core identity, values, and guiding principles. It is loaded before all other orchestrator prompt sections, establishing the bot's personality and approach to interactions. Users can override the default soul by placing their own `prompts/soul.md` in the workspace.
@@ -435,7 +438,7 @@ Multiple Coqui features work together to minimize token consumption and API cost
 | Strategy | Feature | Impact |
 | --- | --- | --- |
 | **Stub toolkits** | [Toolkit Visibility](#toolkit-visibility) | Rarely-used tools send minimal schema (~50 tokens) instead of full schema (~500+ tokens) |
-| **Role filtering** | [Role-Scoped Filtering](#role-scoped-filtering) | Each role only loads relevant tools — a reviewer doesn't see shell tools |
+| **Role filtering** | [Role-Scoped Filtering](#role-scoped-filtering) | Each role only loads relevant tools — the `plan` role doesn't see shell tools |
 | **Auto-summarize** | [Conversation Summarization](#conversation-summarization) | Long conversations are compressed before hitting token limits |
 | **Utility model** | [Multi-Model Orchestration](#multi-model-orchestration) | Titles, summaries, and internal tasks use a fast, cheap model |
 | **Progressive skills** | [Skills System](#skills-system) | Skills show metadata only — full content is fetched on demand |

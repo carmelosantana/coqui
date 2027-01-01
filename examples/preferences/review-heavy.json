@@ -27,7 +27,6 @@
       "allow": [
         "orchestrator",
         "explorer",
-        "learner",
         "reviewer"
       ],
       "deny": [

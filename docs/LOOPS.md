@@ -27,11 +27,12 @@ The most common pattern is **generator-evaluator**: a plan agent designs, a code
 
 View available definitions with `loop_definitions` or `GET /api/v1/loops/definitions`.
 
-Definitions are validated at discovery time, before template substitution, so a
-templated `{{...}}` value must still satisfy its termination type's type rules
-when read literally. Use a literal number where a numeric value is required, and
-pass `max_iterations` to `loop_start` (or `POST /api/v1/loops`) to override it
-per run.
+Definitions are validated at discovery time, before template substitution. The
+iteration limit of an `iteration_bound` or `goal_bound` loop must therefore be a
+literal number: a templated `{{...}}` value fails validation. To override it per
+run, pass `max_iterations` to `loop_start` (or `POST /api/v1/loops`). The
+`max_review_rounds` of an `evaluation_bound` loop may be templated, as the
+built-in definitions do.
 
 ## Starting a Loop
 
@@ -61,6 +62,14 @@ loop_start(
 loop_start(definition: "harness", goal: "...", max_iterations: 3)
 ```
 
+### In an Existing Project
+
+A loop uses the session's active project, or creates a new one when none is active. Pass `project_id` or `project_slug` (not both) to run it in a specific project:
+
+```
+loop_start(definition: "harness", goal: "Fix the login bugs", project_slug: "my-app")
+```
+
 ### Headless Start
 
 A loop can also start with no conversation. Post just a definition and goal to the API:
@@ -70,7 +79,7 @@ POST /api/v1/loops
 { "definition": "harness", "goal": "Build a Redis caching layer for the API" }
 ```
 
-With no `session_id`, Coqui auto-provisions a hidden, loop-owned work-scope session whose active project is the loop's project. This restores the same project propagation and cross-stage artifact scoping that chat-started loops get (see [Session Context Propagation](#session-context-propagation)). Headless loops record `metadata.origin: "headless"` (conversation-started loops record `"conversation"`), surfaced as a derived `headless` flag on the list endpoint (`GET /api/v1/loops`) and as `origin` on the single-loop read endpoints — no endpoint returns both. See [docs/API.md](API.md).
+With no `session_id`, Coqui auto-provisions a hidden, loop-owned work-scope session whose active project is the loop's project. This restores the same project propagation and cross-stage artifact scoping that chat-started loops get (see [Session Context Propagation](#session-context-propagation)). Headless loops record `metadata.origin: "headless"` (conversation-started loops record `"conversation"`), returned as `origin` by the loop read endpoints. The list endpoint (`GET /api/v1/loops`) also adds a derived `headless` flag and accepts a `?headless=true|false` filter. See [docs/API.md](API.md).
 
 ## How a Loop Executes
 
@@ -110,7 +119,9 @@ Each stage agent receives a structured prompt with:
 4. **Previous iteration outcomes** — one-line summaries from all prior iterations
 5. **Acceptance criteria** — what "approved" means (from termination condition)
 6. **Template parameters** — resolved `{{variable}}` values
-7. **Role-specific task** — the stage's prompt instruction
+7. **Project context** — name, slug, and directory of the loop's project
+8. **Operator guidance** — the `note` from a retry, when there is one
+9. **Role-specific task** — the stage's prompt instruction
 
 This gives each agent full context of where the loop is, what happened before, and what they need to do.
 
@@ -139,8 +150,10 @@ Every completed stage resolves to a machine-readable `StageStatus`:
 
 Stages fall into two kinds:
 
-- **Gate stages** — the last role of an `evaluation_bound` loop, or any role flagged `gate: true`. A gate stage is judged by `StageGateEvaluator`, which returns a `StageVerdict` (`requirements_met` + `quality_pass` + a list of severity-tagged findings). Approval requires both booleans true with no Critical/Important findings; anything else is a rejection.
+- **Gate stage** — the last role of an `evaluation_bound` loop. It is judged at the end of the iteration by `StageGateEvaluator`, which returns a `StageVerdict` (`requirements_met` + `quality_pass` + a list of severity-tagged findings). Approval requires both booleans true with no Critical/Important findings; anything else is a rejection.
 - **Producer (non-gate) stages** — self-signal with no LLM call. The default status is `done`. A producer can halt the loop by emitting a line-leading sentinel — `STATUS: BLOCKED` or `STATUS: NEEDS_CONTEXT` (case-insensitive, within the first few lines). Mid-sentence prose that merely contains the phrase does not match.
+
+Set `gate: true` only on the last role. On any earlier role it skips the producer checks, and the stage is not judged either.
 
 Gate verdicts are persisted on the stage row (`loop_stages.verdict`) so re-evaluation across reconcile ticks is idempotent.
 
@@ -355,6 +368,7 @@ loop_control(action: "stop", id: "all")         # Cancels every active loop
 | `POST` | `/api/v1/loops/{id}/pause` | Pause loop |
 | `POST` | `/api/v1/loops/{id}/resume` | Resume loop |
 | `POST` | `/api/v1/loops/{id}/stop` | Stop/cancel loop |
+| `POST` | `/api/v1/loops/{id}/skip-stage` | Skip the current stage and continue the loop |
 | `GET` | `/api/v1/loops/{id}/iterations` | List iterations |
 | `GET` | `/api/v1/loops/{id}/iterations/{iterationId}` | Get iteration with stages |
 | `POST` | `/api/v1/loops/{id}/iterations/{iterationId}/retry` | Retry the latest iteration (optional `note`); unblocks a `blocked` loop |
@@ -364,6 +378,8 @@ loop_control(action: "stop", id: "all")         # Cancels every active loop
 | Command | Description |
 | --- | --- |
 | `/loops` | List all loops with status and progress |
+| `/loops <status>` | List only loops with that status: `running`, `paused`, `blocked`, `completed`, `failed`, or `cancelled` |
+| `/loops start <definition> <goal>` | Start a loop (needs the API server) |
 | `/loops definitions` | Show available definitions |
 | `/loops status <id>` | Detailed loop status |
 | `/loops pause <id\|all>` | Pause running loop(s) |
@@ -385,7 +401,7 @@ There is **one** execution mode. Whatever creates a loop, its stages always run 
 
 - **No nested loops** — stage agents cannot start loops inside loops (LoopToolkit is excluded)
 - **No background tasks from stages** — stage agents cannot spawn background tasks
-- **Stage output truncation** — stage results are truncated to 2,000 characters when stored, which may lose detail for verbose outputs
+- **Stage summary truncation** — the stored stage summary is cut at 2,000 characters. The full output is kept in the stage's `loop_output` artifact
 - **Approval detection** — `evaluation_bound` prefers a structured `StageGateEvaluator` verdict; only when no utility model is configured (or its output is unparseable) does it fall back to keyword matching, where ambiguous responses may be misclassified
 
 ## Related

@@ -17,7 +17,7 @@ When a background task is started, Coqui:
 
 1. Creates a dedicated session for the task (isolated from the main conversation)
 2. Spawns a separate PHP process (`bin/coqui task:run`) with its own agent instance
-3. The agent runs independently with full access to all tools and toolkits
+3. The agent runs independently with the access level and toolkits of the task's role
 4. Events (iterations, tool calls, results) are logged to SQLite in real time
 5. When the task finishes, its result and status are persisted
 
@@ -34,12 +34,17 @@ pending  -->  running  -->  completed
 
 - **Pending** — queued, waiting for a slot (concurrency limit)
 - **Running** — a child process is actively executing the agent
-- **Cancelling** — cancel requested; the manager will send SIGTERM on its next tick
+- **Cancelling** — cancel requested from the REPL; the manager sends SIGTERM on its next tick
 - **Completed** — finished successfully with a result
 - **Failed** — encountered an error (agent error, process crash, etc.)
 - **Cancelled** — stopped by user or request (cooperative, finishes current iteration)
 
-Pending tasks can be cancelled immediately (status goes straight to `cancelled`). Running tasks transition through `cancelling` first — the `BackgroundTaskManager` detects this on its next tick and sends SIGTERM to the child process, which then finishes its current iteration and exits.
+Pending tasks can be cancelled immediately (status goes straight to `cancelled`). For a running task it depends on where you cancel:
+
+- **API** — the server sends SIGTERM to the child process at once. The response says `cancelling`, but the stored status stays `running` until the child exits.
+- **REPL** (`/task-cancel`) — the status becomes `cancelling`, and the `BackgroundTaskManager` sends SIGTERM on its next tick.
+
+Either way the child finishes its current iteration and exits.
 
 ### Concurrency
 
@@ -59,12 +64,17 @@ By default, up to 32 background tasks run concurrently. Additional tasks are que
 
 If the API server restarts while tasks are running, orphaned tasks (status `running` with no live process) are automatically marked as `failed` with an explanatory message. Pending tasks remain in the queue and will be picked up by the task manager after restart.
 
+While the server runs, it also stops a task and marks it `failed` when:
+
+- the task has sent no heartbeat for 5 minutes, or
+- the task has run longer than its time limit (1 hour by default).
+
 ## What Produces Background Tasks
 
 There is no agent-facing tool for creating raw background tasks. Task records are produced by:
 
 - **Loops** — each loop stage/iteration is scheduled as a background task by `LoopManager`. This is how an agent runs ad-hoc async work: `loop_start(definition: "goal-driven", goal: "…")`.
-- **Schedules** — a cron-style schedule tick creates a task for its next run (`ScheduleManager`).
+- **Schedules** — a cron-style schedule tick creates a task for its next run (`ScheduleManager`). Only schedules that run a prompt are dispatched today; a schedule of kind `loop` can be stored through the API but never fires.
 - **The HTTP API** — external integrations create tasks via `POST /api/v1/tasks`.
 
 In every case the API server is the sole executor: the ReactPHP event loop manages child processes and SSE event streams. Producers write task records; the API server consumes and executes them.
@@ -164,13 +174,13 @@ event: connected
 data: {"task_id":"a1b2c3d4..."}
 
 event: iteration
-data: {"iteration":1}
+data: {"number":1}
 
 event: tool_call
 data: {"tool":"read_file","arguments":{"path":"src/main.php"}}
 
 event: tool_result
-data: {"tool":"read_file","content":"<?php..."}
+data: {"content":"<?php...","success":true}
 
 event: done
 data: {"status":"completed"}
@@ -223,6 +233,8 @@ Cancellation is cooperative. The agent finishes its current iteration before sto
 | `role` | string | No | `orchestrator` | Model role for the task agent |
 | `parent_session_id` | string | No | | Session that spawned this task |
 | `max_iterations` | integer | No | `25` | Maximum agent iterations (1-512) |
+| `persona` | string | No | the parent session's | Persona for the task. Must not conflict with the persona of `parent_session_id` |
+| `project_id` | string | No | | Existing project to scope the task to |
 
 ### Task Status Response
 
