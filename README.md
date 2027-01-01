@@ -19,7 +19,6 @@
 <p align="center">
   <a href="https://agentcoqui.com/">Website</a> ·
   <a href="https://docs.agentcoqui.com">Docs</a> ·
-  <a href="https://agentcoqui.com">Toolkits</a> ·
   <a href="https://github.com/sponsors/carmelosantana">Sponsor</a>
 </p>
 <!-- markdownlint-enable MD033 -->
@@ -54,17 +53,20 @@ Join the [Discord community](https://discord.gg/TaCpZVqbbT) to follow along, ask
 - 🤖 [**Multi-Model Orchestration**](docs/FEATURES.md#multi-model-orchestration) — route tasks to the right model with automatic failover
 - 🔀 [**Agent Delegation**](docs/FEATURES.md#child-agent-delegation) — spawn specialized agents (coder, explorer, plan, reviewer, muse, philosopher) with role-appropriate models
 - 🧠 [**Memory Persistence**](docs/FEATURES.md#memory-persistence) — cross-session memory with SQLite, FTS5, and optional vector embeddings
-- 📦 [**Runtime Extensibility**](docs/FEATURES.md#runtime-extensibility) — install Composer toolkits at runtime; browse [agentcoqui.com](https://agentcoqui.com)
+- 📦 [**Runtime Extensibility**](docs/FEATURES.md#runtime-extensibility) — add tools, REPL commands, and API routes with Composer packages
 - 🔐 [**Credential Management**](docs/FEATURES.md#credential-management) — declarative `.env`-based secrets with hot-reload and automatic guards
 - 📋 [**Skills System**](docs/FEATURES.md#skills-system) — teach Coqui any workflow with plain Markdown files — no code required
 - ⏰ [**Scheduled Tasks**](docs/FEATURES.md#scheduled-tasks) — cron-style automation with circuit breakers
 - 🏗️ [**Background Tasks**](docs/FEATURES.md#background-tasks) — isolated processes for long-running work
 - 🔁 [**Loops**](docs/FEATURES.md#loops) — fully automated multi-iteration workflows chaining roles in sequence
-- 🧩 [**Cognitive Flexibility**](docs/FEATURES.md#cognitive-flexibility) — creative muse and philosopher roles, diverge-converge loops, sketch/hypothesis artifacts
-- 🗂️ [**Artifacts & Plans**](docs/FEATURES.md#artifacts-and-plans) — versioned plan artifacts with draft→review→final lifecycle
+- 🧩 [**Cognitive Flexibility**](docs/FEATURES.md#cognitive-flexibility) — creative muse and philosopher roles, diverge-converge and reflection loops
+- 🗂️ [**Artifacts & Plans**](docs/FEATURES.md#artifacts-and-plans) — plans, documents, code, and config saved as files and shared between agents
 - 🔧 [**Toolkit Visibility**](docs/FEATURES.md#toolkit-visibility) — 3-tier model (enabled/stub/disabled) to reduce token usage
 - 🛡️ [**Layered Safety**](docs/FEATURES.md#layered-safety) — 5-layer security: sandbox → sanitizer → blacklist → approval → audit
-- 🌐 [**HTTP API**](docs/FEATURES.md#http-api) — async REST + SSE server for dashboards and headless automation
+- 🌐 [**HTTP API**](docs/FEATURES.md#http-api) — async REST + SSE server for your own integrations and headless automation
+- 🔌 [**MCP Support**](docs/FEATURES.md#mcp-support) — connect Model Context Protocol servers and use their tools
+- 🎭 [**Personas & Group Sessions**](docs/FEATURES.md#personas) — give Coqui different identities, and let several answer in one conversation
+- ❓ [**Structured Questions**](docs/FEATURES.md#structured-questions) — the agent can ask you one clear question and wait for the answer
 - 💾 [**Persistent Sessions**](docs/FEATURES.md#persistent-sessions) — SQLite-backed conversations that survive restarts
 - 👁️ [**Vision Analysis**](docs/FEATURES.md#vision-analysis) — analyze images from URLs, files, or base64 data
 - 🪶 [**Soul**](docs/FEATURES.md#soul) — customizable orchestrator identity via `prompts/soul.md`
@@ -94,9 +96,35 @@ Or use **Docker** — no local PHP required. The Docker image includes the defau
 
 ## Installation
 
-The installer sets Coqui up as a Docker stack when Docker is available and adds a `coqui` command. Without Docker (or with `--native`) it installs PHP 8.4+ and the required extensions if missing, downloads the latest Coqui release, verifies the SHA-256 checksum, and adds `coqui` to your PATH — no Git or Composer required.
+The installer has two modes:
+
+| Mode | When | What you get |
+| --- | --- | --- |
+| Native | With `--native`, or when Docker is not available | The full terminal app (REPL) plus the HTTP API on port 3300 |
+| Docker stack | By default, when Docker is available | The HTTP API and a browser interface on `http://localhost:8080`. There is no terminal REPL, and the `coqui` command only manages the stack (`start`, `stop`, `status`, `restart`, `logs`, `update`) |
+
+The rest of this guide describes the native app. The Docker stack is published separately and can be a few versions behind the latest release.
 
 ### Linux / macOS / WSL2
+
+Native install, with the REPL:
+
+```bash
+curl -fsSL https://agentcoqui.com/install | bash -s -- --native
+```
+
+This installs PHP 8.4+ and the required extensions if they are missing, downloads the latest release, and verifies its SHA-256 checksum. You do not need Git or Composer.
+
+Then start Coqui from its install folder:
+
+```bash
+cd ~/.coqui
+./bin/coqui
+```
+
+> **Known issue in v0.0.35:** the `coqui` link that the installer adds to your PATH stops with `coqui-console not found`. Start Coqui with `./bin/coqui` from `~/.coqui` instead. Starting there also matters the first time, because the built-in roles and loops are copied into your workspace from the folder you start in.
+
+Default install, which uses Docker when it is available:
 
 ```bash
 curl -fsSL https://agentcoqui.com/install | bash
@@ -104,7 +132,7 @@ curl -fsSL https://agentcoqui.com/install | bash
 
 ### Windows
 
-There is no native Windows installer. Use [Docker](#docker), or run the Linux command above inside WSL2.
+There is no native Windows installer. Use [Docker](#docker), or run the Linux commands above inside WSL2.
 
 ### Update
 
@@ -124,10 +152,10 @@ cd coqui
 composer install
 ```
 
-Alternatively, let the installer clone and set up in one step. `--dev` applies only to the native install path; when Docker is available the installer sets up the Docker stack and ignores `--dev` unless you also pass `--native`:
+Or let the installer clone and set up in one step. Pass `--native` too, because `--dev` is ignored for the Docker stack:
 
 ```bash
-./install.sh --dev --native
+curl -fsSL https://agentcoqui.com/install | bash -s -- --dev --native
 ```
 
 ## Quick Start
@@ -178,7 +206,7 @@ Once you're in the REPL:
 
 1. **Have a conversation** — ask questions, request code changes, or describe a task
 2. **Try a different role** — `/role coder` for focused coding, `/role plan` for structured planning
-3. **Extend with mods** — browse [agentcoqui.com](https://agentcoqui.com), install with `/mods install <package>`, then restart Coqui to activate newly discovered tools and toolkit-provided REPL commands
+3. **Add toolkits** — install a toolkit package with Composer, then restart Coqui to load its tools and REPL commands (see [Extending Coqui](#extending-coqui))
 4. **Run API-only mode when needed** — `coqui --api-only`
 5. **Explore models** — map roles to models in `openclaw.json` for cost-optimized routing
 
@@ -192,11 +220,15 @@ See [docs/ROLES.md](docs/ROLES.md) for all built-in roles and [docs/COMMANDS.md]
 | `--wizard` | `-w` | Run the setup wizard |
 | `--new` | | Start a fresh session |
 | `--session` | `-s` | Resume a specific session by ID |
+| `--persona` | | Resume or create the last active session for a persona |
+| `--continue` | | Resume the last session and send "Continue." |
 | `--workdir` | | Working directory / project root |
 | `--workspace` | | Workspace directory override |
 | `--unsafe` | | Disable PHP script sanitization |
 | `--auto-approve` | | Auto-approve all tool executions |
 | `--no-terminal` | | Headless mode: run a single prompt without the REPL |
+| `--prompt` | `-p` | Prompt to send in headless mode |
+| `--format` | `-f` | Headless output format: `text` (default) or `json` |
 | `--update` | | Check for and apply dependency updates |
 
 See [docs/COMMANDS.md](docs/COMMANDS.md) for the full CLI reference including `api`, `setup`, and `doctor` subcommands.
@@ -218,12 +250,12 @@ See [docs/COMMANDS.md](docs/COMMANDS.md) for the full CLI reference including `a
 | `/tasks [status]` | List background tasks |
 | `/schedules` | List scheduled tasks |
 | `/loops` | List and manage automated loops |
-| `/mods` | Mods marketplace via the external manager toolkit |
+| `/mods` | List, update, or remove installed toolkits and skills |
 | `/help` | Show the compact command reference |
 | `/summarize` | Summarize conversation for token savings |
 | `/quit` | Exit Coqui |
 
-See [docs/COMMANDS.md](docs/COMMANDS.md) for the full command reference with examples.
+These are the most used commands. See [docs/COMMANDS.md](docs/COMMANDS.md) for the full reference with examples.
 
 ## Providers & OpenClaw Config
 
@@ -246,6 +278,7 @@ For the full config reference, see [docs/CONFIGURATION.md](docs/CONFIGURATION.md
 | Google Gemini | `gemini` | `GEMINI_API_KEY` |
 | Mistral | `mistral` | `MISTRAL_API_KEY` |
 | MiniMax | `openai-completions` | `MINIMAX_API_KEY` |
+| Claude Code CLI | `claude-cli` | — (uses the `claude` binary's own login) |
 
 > **OpenAI Responses API** — use `openai-responses` for Codex models (e.g. `openai/codex-mini`). Standard OpenAI models use `openai-completions`.
 
@@ -340,20 +373,27 @@ Coqui ships with a rich set of tools organized into toolkits:
 | **Shell** | `exec` | Run shell commands (open by default; opt-in allowlist via `shellAllowedCommands`, `cwd` support) |
 | **Code** | `php_execute` | Execute PHP in a sandboxed subprocess |
 | **Memory** | `memory_save`, `memory_search` | Persistent cross-session memory |
-| **Planning** | `artifact_create` | Versioned artifacts |
+| **Planning** | `artifact_create` | Plans, documents, code, and config saved as files |
 | **Projects** | `project_create`, `project_switch` | Lean working scopes backed by workspace directories |
 | **Scheduling** | `schedule_create` | Cron-style automation |
+| **Web** | `http_request`, `http_download` | Call web pages and APIs, download files |
+| **Questions** | `ask_user` | Ask you one structured question and wait for the answer |
 | **Loops** | `loop_start`, `loop_status`, `loop_definitions` | Automated multi-iteration workflows chaining roles |
 | **Vision** | `vision_analyze` | Multi-provider image analysis |
 | **Credentials** | `credentials` | Secure `.env`-based secret storage |
 
-Toolkits from the [Coqui Mods marketplace](https://agentcoqui.com) and local workspace packages add more: GitHub, Brave Search, browser automation, Canva, Cloudflare, image generation, and more.
+Image generation (`/image`) comes from a toolkit that ships with Coqui. Other toolkit packages add more, for example [Brave Search](https://github.com/carmelosantana/coqui-toolkit-brave-search).
 
 ## Extending Coqui
 
 Coqui auto-discovers toolkits from installed Composer packages. Create a package that implements `ToolkitInterface`, register it in `composer.json`, and Coqui picks it up automatically — including credentials and gated operations.
 
-Toolkit-provided REPL commands follow the same boot-time discovery path. After `/mods install <package>` or a manual Composer install, restart Coqui to activate newly discovered tools and slash commands.
+To install a published toolkit, add it to your workspace with Composer, then restart Coqui to load its tools and slash commands:
+
+```bash
+cd ~/.coqui/.workspace
+composer require coquibot/coqui-toolkit-brave-search
+```
 
 See [docs/TOOLKITS.md](docs/TOOLKITS.md) for the full walkthrough with examples.
 
@@ -456,7 +496,7 @@ ollama serve
 
 ### Toolkit Discovery In Docker
 
-Coqui discovers Composer-installed toolkits and toolkit-provided REPL commands on boot inside the container just like it does natively. After installing a toolkit with `/mods install <package>` or a workspace Composer command, restart the REPL or API container so the new tools and slash commands are registered.
+Coqui discovers Composer-installed toolkits and toolkit-provided REPL commands on boot inside the container just like it does natively. After installing a toolkit in the workspace with Composer, restart the REPL or API container so the new tools and slash commands are registered.
 
 ### Useful Commands
 
@@ -472,7 +512,7 @@ Coqui discovers Composer-installed toolkits and toolkit-provided REPL commands o
 | `make docker-repl` | REPL only (Docker) |
 | `make docker-api` | API only (Docker) |
 | `make docker-shell` | Bash shell in container |
-| `make install` | Run `composer install` |
+| `make install` | Run `composer install` inside the Docker container |
 | `make clean` | Remove containers, images, volumes |
 | `make help` | Show all available targets |
 
@@ -495,6 +535,7 @@ docker compose run --rm -v ./openclaw.json:/app/openclaw.json:ro coqui
 | `Dockerfile` | PHP 8.4 CLI + extensions + Composer |
 | `compose.yaml` | Base service with workspace volume + host Ollama access |
 | `compose.api.yaml` | API server service (port 3300) — runs alongside REPL |
+| `compose.dev.yaml` | Webgrind profiling UI (port 3390) |
 | `Makefile` | Self-documenting targets: native (`start`, `api`) and Docker (`docker-*`) |
 | `.env.example` | Environment variable documentation |
 | `conf.d/coqui.ini` | CLI-optimized PHP config (OPcache + JIT) |
@@ -504,6 +545,8 @@ docker compose run --rm -v ./openclaw.json:/app/openclaw.json:ro coqui
 | Document | Description |
 | --- | --- |
 | [Features](docs/FEATURES.md) | Complete feature reference with usage examples |
+| [Personas](docs/PERSONAS.md) | Personas and their files |
+| [Questions](docs/QUESTIONS.md) | Structured questions from the agent |
 | [Commands](docs/COMMANDS.md) | REPL slash commands and CLI reference |
 | [Roles](docs/ROLES.md) | Built-in roles, access levels, and custom role creation |
 | [Configuration](docs/CONFIGURATION.md) | `openclaw.json` reference |
@@ -514,6 +557,7 @@ docker compose run --rm -v ./openclaw.json:/app/openclaw.json:ro coqui
 | [Artifacts](docs/ARTIFACTS.md) | Artifact lifecycle and versioning |
 | [Testing](docs/TESTING.md) | Test layout, local commands, coverage, and PCOV/Xdebug setup |
 | [Toolkits](docs/TOOLKITS.md) | Creating toolkit packages |
+| [Toolkit Extensibility](docs/TOOLKIT-EXTENSIBILITY.md) | Adding REPL commands and API routes from a toolkit |
 | [Skills](docs/SKILLS.md) | Skills system and schema |
 | [GitHub Actions](docs/GITHUB-ACTIONS.md) | CI/CD integration |
 

@@ -36,10 +36,10 @@ erDiagram
     Loop {
         text id PK
         text session_id
-        text project_id
         text definition_name
         text goal
         text status "running | paused | blocked | completed | failed | cancelled"
+        text configuration "JSON, holds resolved_project_id"
     }
     LoopIteration {
         text id PK
@@ -95,7 +95,7 @@ Project (active | completed | archived)
 ### Foreign Key Map
 
 Foreign keys are enforced (`PRAGMA foreign_keys=ON`), so the distinction below is
-load-bearing: only the first three links cascade. The rest are plain columns that
+load-bearing: only the links in the first table are constraints. The rest are plain values that
 happen to hold an id — nothing at the database level keeps them honest.
 
 **Real `FOREIGN KEY` constraints:**
@@ -112,6 +112,9 @@ happen to hold an id — nothing at the database level keeps them honest.
 | From | Column | Points at | Consequence |
 | --- | --- | --- | --- |
 | `artifacts` | `project_id` | `projects.id` | Deleting a project leaves its artifacts in place |
+| `loops` | `configuration.resolved_project_id` (JSON) | `projects.id` | Deleting a project leaves its loops in place |
+| `loop_stages` | `task_id` | `background_tasks.id` | A stage can point at a task that no longer exists |
+| `loop_stages` | `artifact_id` | `artifacts.id` | A stage can point at an artifact that no longer exists |
 | `sessions` | `active_project_id` | `projects.id` | Cleared explicitly on project delete — the guarantee is application-level, not a cascade |
 
 ## Common Workflow Patterns
@@ -187,7 +190,7 @@ All components share data through **session ID propagation**. When one agent spa
 | --- | --- |
 | `spawn_agent` | Parent's `sessionId` → child's `ArtifactToolkit`, `ProjectToolkit` |
 | `loop_start` | Orchestrator's `sessionId` → `loops.session_id` → `LoopStageResult.sessionId` → stage agent toolkits |
-| Background task (`POST /api/v1/tasks`, loops, schedules) | `parent_session_id` → new child task session (separate session, but can read parent artifacts) |
+| Background task (`POST /api/v1/tasks`, loops, schedules) | `parent_session_id` → new child task session (separate session, but reads and writes the parent session's artifacts) |
 | `/role switch` | Same session throughout |
 
 ## Active Project Context
@@ -205,7 +208,7 @@ gives it a longer life.
 | --- | --- | --- |
 | Session-only artifacts | Session deletion | Files removed, index rows cascade with the session |
 | Project-linked artifacts | Never automatic | They **block** session deletion — `DELETE /sessions/{id}` returns `409 CONFLICT` rather than removing them |
-| Loops | Manual or loop completion | Loop records persist; deleting the session sets `loops.session_id` to NULL. Iterations and stages cascade with the loop |
+| Loops | Manual or loop completion | Loop records persist; deleting the session cancels its unfinished loops and sets `loops.session_id` to NULL. Iterations and stages cascade with the loop |
 | Projects | Manual | Deleting a project leaves its artifacts and loops in place — neither link is a constraint |
 
 See [ARTIFACTS.md](ARTIFACTS.md#retention-ownership-based) for the retention rules

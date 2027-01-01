@@ -93,7 +93,7 @@ Activate: `/role reviewer` or delegated via `spawn_agent(role: "reviewer")`.
 
 ### explorer
 
-Fast, read-only codebase analyst. Investigates specific areas using filesystem reads and shell search commands (`grep`, `find`, `cat`, etc.) and returns structured findings.
+Fast, read-only codebase analyst. Investigates specific areas using filesystem reads and read-only shell commands (`grep`, `cat`, `ls`, etc.) and returns structured findings.
 
 | Property | Value |
 | --- | --- |
@@ -106,7 +106,7 @@ Activate: Delegated via `spawn_agent(role: "explorer")`.
 
 ### muse
 
-Creative divergent thinking agent for brainstorming, associative exploration, and ideation. Generates many ideas without evaluating them — finds unexpected connections using metaphor, analogy, and lateral thinking. Produces sketch artifacts for rough idea capture. Cannot fail — all creative output is valid.
+Creative divergent thinking agent for brainstorming, associative exploration, and ideation. Generates many ideas without evaluating them — finds unexpected connections using metaphor, analogy, and lateral thinking. Cannot fail — all creative output is valid.
 
 | Property | Value |
 | --- | --- |
@@ -119,7 +119,7 @@ Activate: `/role muse` or delegated via `spawn_agent(role: "muse")`. Also used a
 
 ### philosopher
 
-Reflective synthesis agent for examining assumptions, shifting perspectives, and finding meaning. Steps back from execution to ask questions that open new directions. Produces hypothesis artifacts for testable ideas with rationale. Outputs understanding, not action items.
+Reflective synthesis agent for examining assumptions, shifting perspectives, and finding meaning. Steps back from execution to ask questions that open new directions. Outputs understanding, not action items.
 
 | Property | Value |
 | --- | --- |
@@ -191,7 +191,16 @@ By default, all roles use the primary model configured in `openclaw.json`. You c
 }
 ```
 
-Resolution priority: role frontmatter `model:` field → `agents.defaults.roles.<name>` in `openclaw.json` → primary model.
+A role entry can be a model string or an object: `{"model": "openai/gpt-4.1"}`.
+
+Coqui picks the model for a role in this order:
+
+1. The model set on the session
+2. `model:` in the active persona's own role file
+3. `model:` in the workspace role file
+4. `agents.defaults.roles.<name>` in `openclaw.json`
+5. `model:` in the active persona's `soul.md`
+6. The primary model
 
 ## Creating Custom Roles
 
@@ -213,18 +222,21 @@ toolkits: "+*, -MemoryToolkit"
 
 | Field | Required | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `name` | Yes | string | | Lowercase, alphanumeric + hyphens |
+| `name` | Yes | string | | Lowercase letters, numbers, and hyphens, up to 64 characters. No leading, trailing, or double hyphens. `orchestrator` is reserved |
 | `display_name` | Yes | string | | Human-readable name |
 | `description` | Yes | string | | One-line description |
 | `version` | No | integer | `1` | Version number for update tracking |
-| `access_level` | Yes | string | | `full`, `readonly`, `readonly-shell`, or `minimal` |
+| `access_level` | No | string | `readonly` | `full`, `readonly`, `readonly-shell`, or `minimal` |
 | `category` | No | string | `general` | Free-form grouping label for selection (e.g. `build`, `plan`, `review`, `explore`, `create`, `reflect`, `system`) |
 | `is_builtin` | No | boolean | `false` | Reserved for built-in roles |
 | `is_template` | No | boolean | `false` | Hides from role selection UI |
 | `ignore_updates` | No | boolean | `false` | Skip built-in update notifications |
 | `model` | No | string | | Override model for this role (e.g. `openai/gpt-4.1`) |
 | `max_iterations` | No | integer | Global default | Per-role iteration limit. `0` = unlimited |
-| `toolkits` | No | string | | Toolkit filter pattern (see below) |
+| `title_model` | No | string | | Model for session titles in this role |
+| `pre_summarize` | No | boolean | `false` | Summarize the conversation before the role starts |
+| `auto_review` | No | boolean | `false` | Review the role's work automatically when it finishes |
+| `toolkits` | No | string | | Toolkit filter pattern (see below). `allowed-tools` is accepted as another name for this field |
 
 ### Toolkit Filter Patterns
 
@@ -255,7 +267,7 @@ Role files intentionally know very little about Coqui internals. There are three
 
 1. **`toolkits:` filter** — matches a toolkit class basename (`MemoryToolkit`), a Composer package name (`vendor/package`), or a tool name (`php_execute`). The tool-name and package-name forms are the preferred way to scope a role without depending on class names; the class-basename form is supported for convenience. This filter is the single intended coupling point between a role and the toolkit layer (`RoleToolkitResolver`).
 2. **Tool names in the body** — instructions refer to capabilities by tool name (`memory_save`, `artifact_create`, `memory_search`), never by class. Keep it that way: tool names are the public contract.
-3. **Memory areas and artifact types in the body** — a few roles name memory areas (`identity`, `developmental`, `phenomenological`) or artifact types (`sketch`, `hypothesis`, `plan`). These are conventions, not enforced enums; treat them as suggested vocabulary.
+3. **Memory areas and artifact types in the body** — a few roles name memory areas (`identity`, `developmental`, `phenomenological`) or artifact types. Memory areas are suggested vocabulary. Artifact types are a fixed list: `plan`, `document`, `code`, and `config` (see [ARTIFACTS.md](ARTIFACTS.md)).
 
 When authoring a custom role, prefer tool names and the `toolkits:` filter over any assumption about internal structure.
 

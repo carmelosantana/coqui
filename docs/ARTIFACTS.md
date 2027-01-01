@@ -34,7 +34,7 @@ artifact_create(
 | `type` | no | `document` | `plan`, `document`, `code`, `config` |
 | `language` | no | — | Language hint for `code`/`config` — sets the file extension |
 
-`artifact_create` accepts exactly those four types. A fifth type, `loop_output`, is created by the loop engine after each stage and can be *filtered* on via `artifact_list`, but it cannot be created directly.
+`artifact_create` accepts exactly those four types. A fifth type, `loop_output`, is created by the loop engine after each stage and can be *filtered* on via `artifact_list`, but the tool cannot create it. The HTTP create endpoint does not check `type`, so API clients should stick to the four types themselves.
 
 The tool returns the artifact `id` and its file `path`. Project linking is inherited from the active project of the session; there is no per-call `project_id`/`filepath`/`stage` matrix.
 
@@ -72,7 +72,7 @@ The pinned index (below) ages out. So when an artifact is a **canonical, reusabl
 
 ## Provenance (`created_by`)
 
-Each artifact records a display-only `created_by` label — the active persona/persona if present, else the role/agent identity (for `loop_output`, the loop/stage identity). It is shown in listings and the pinned index so an agent can judge relevance, but it is **never** used to filter: artifacts are shared, not persona-scoped. (Only *memories* are persona-scoped.)
+Each artifact records a display-only `created_by` label — the active persona if present, else the role/agent identity (for `loop_output`, the loop/stage identity). It is shown in listings and the pinned index so an agent can judge relevance, but it is **never** used to filter: artifacts are shared, not persona-scoped. (Only *memories* are persona-scoped.)
 
 ## Cross-agent sharing
 
@@ -80,7 +80,7 @@ Artifacts are shared between agents through session-ID propagation:
 
 - **`spawn_agent`** — child agents receive `ArtifactToolkit` scoped to the parent's session, so all session artifacts are visible. Non-full-access children get read-only access (no delete) but can still create/update — so they also receive `MemoryToolkit` (memory-on-promotion: any artifact-creating child can record and supersede a memory pointer).
 - **`loop_start`** — loop stage agents share the work-scope session. After each stage the loop engine creates a `loop_output` artifact (a file) with the stage result; the reviewer reads it via `artifact_get(id)`.
-- **Background tasks** — tasks get their own session but can reference parent artifacts through the task prompt.
+- **Background tasks** — a task with a `parent_session_id` gets its own session, but its `ArtifactToolkit` is scoped to the parent session, so it can read, create, and update the parent's artifacts directly.
 
 ## Agent tools
 

@@ -11,16 +11,16 @@ Coqui uses an `openclaw.json` file as its single source of configuration. This f
 
 Coqui resolves the config file in this order:
 
-1. **`--config` CLI flag** — explicit path to a config file
-2. **`./openclaw.json`** — in the current working directory
-3. **Bundled default** — the `openclaw.json` shipped with Coqui
-4. **Setup wizard** — if no config exists in interactive mode, the wizard runs automatically
+1. **`--config` CLI flag** — explicit path to a config file. Coqui stops with an error if the file does not exist.
+2. **Workspace config** — `openclaw.json` in the workspace (`~/.coqui/.workspace/openclaw.json` by default). This is the file Coqui reads and writes from then on.
+3. **Project config** — if the workspace has none yet, an `openclaw.json` in the working directory is copied into the workspace. Later edits to the original file have no effect.
+4. **Built-in defaults** — if no config exists at all, Coqui uses minimal defaults in memory. In interactive mode, the setup wizard runs automatically.
 
 ```bash
 # Use a specific config file
 coqui --config /path/to/openclaw.json
 
-# Default: looks for ./openclaw.json in the working directory
+# Default: uses openclaw.json in the workspace
 coqui
 
 # Run the setup wizard directly — no REPL, no session
@@ -118,7 +118,7 @@ The simplest valid config only needs a primary model:
                 "conversationHistoryInSystemPrompt": false,
                 "autoSummarizeMode": "token",
                 "autoSummarizeThreshold": 64,
-                "autoSummarizeTurnThreshold": 20,
+                "autoSummarizeTurnThreshold": 32,
                 "autoSummarizeKeepRecent": 15,
                 "keepRecentTurns": 24,
                 "budgetSafetyMarginPercent": 20,
@@ -737,10 +737,12 @@ Settings for the launcher-managed HTTP API server (`coqui` or `coqui --api-only`
 | --- | ---- | ------- | ----------- |
 | `api.key` | string | — | API authentication key (required for network-bound hosts) |
 | `api.tasks.maxConcurrent` | int | `32` | Maximum concurrent background tasks |
+| `api.rateLimit.maxRequests` | int | `30` | Requests allowed per client IP in each window |
+| `api.rateLimit.windowSeconds` | int | `60` | Length of the rate-limit window in seconds |
 
 ## Environment Variable Overrides
 
-Several settings can be overridden via environment variables. These take precedence over `openclaw.json` values for their respective concerns:
+Several settings can be overridden via environment variables. Most take precedence over the matching `openclaw.json` value; exceptions are noted:
 
 | Variable | Purpose |
 | -------- | ------- |
@@ -756,6 +758,12 @@ Several settings can be overridden via environment variables. These take precede
 | `COQUI_AUTO_UPDATE` | Auto-apply updates on startup (`true`/`false`, default: `false`) |
 | `COQUI_AUTO_APPROVE` | Auto-approve tool executions (`true`/`false`, env equivalent of `--auto-approve`) |
 | `COQUI_UNSAFE` | Disable script sanitization (`true`/`false`, env equivalent of `--unsafe`) |
+| `COQUI_WORKSPACE` | Workspace directory (env equivalent of `--workspace`) |
+| `COQUI_API_KEY` | API authentication key |
+| `COQUI_API_HOST` | API bind address when `--host` is not passed |
+| `COQUI_UTILITY_MODEL` | Utility model, used when `agents.defaults.model.utility` is not set |
+| `COQUI_VERBOSE` | Detailed launcher logging (`1`, env equivalent of `--verbose`) |
+| `COMPOSER_BIN` | Path to the Composer binary used for updates |
 
 API keys set via environment variables are checked fresh on every agent turn, so you can update them at runtime without restarting.
 

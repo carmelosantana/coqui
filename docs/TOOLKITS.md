@@ -13,6 +13,7 @@ This guide covers everything you need to create, test, and distribute your own t
 
 - [What Is a Toolkit?](#what-is-a-toolkit)
 - [Quick Start](#quick-start)
+- [Installing a Toolkit](#installing-a-toolkit)
 - [Anatomy of a Toolkit](#anatomy-of-a-toolkit)
 - [Creating Your First Toolkit](#creating-your-first-toolkit)
 - [Adding Tools](#adding-tools)
@@ -55,6 +56,22 @@ When Coqui boots, it scans all installed packages for toolkit declarations. Disc
 
 A toolkit is a normal Composer package with `extra.php-agents.toolkits` metadata.
 Create the package structure manually, declare the toolkit class in `composer.json`, then install it into the target Coqui workspace with Composer.
+
+## Installing a Toolkit
+
+Install a published toolkit in your workspace, then restart Coqui:
+
+```bash
+cd ~/.coqui/.workspace
+composer require coquibot/coqui-toolkit-brave-search
+```
+
+`~/.coqui/.workspace` is the default workspace; use your own path if you changed it. To remove a toolkit, run `composer remove` with the same package name and restart.
+
+Once a toolkit is installed you can control how much of it the model sees:
+
+- **Visibility** — `/toolkits enable|stub|disable <package>` shows a package's tools in full, in short form, or not at all.
+- **Loading** — `/toolkits promote|demote|auto <ToolkitClass>` loads a toolkit at the start of every session, leaves it to be found with `tool_search`, or lets Coqui decide from the token budget (the default).
 
 ## Anatomy of a Toolkit
 
@@ -109,12 +126,12 @@ The `extra.php-agents` section is what makes a package a toolkit:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `credentials` | `object` | Map of `KEY_NAME` → description for required credentials |
-| `description` | `string` | Human-readable description of the toolkit |
+| `credentials` | `object` | Map of `KEY_NAME` → description, or → `{"description": "...", "optional": true}` for a key the toolkit can work without |
 | `skills` | `string` | Relative path to a directory containing skill subdirectories |
 | `roles` | `string` | Relative path to a directory containing `.md` role files (auto-seeded to workspace on boot) |
 | `loops` | `string` | Relative path to a directory containing `.json` loop definitions (auto-seeded to workspace on boot) |
 | `gated` | `object` | Map of tool names → gating rules for destructive operation confirmation |
+| `apiFeatures` | `string[]` | Classes that add HTTP API routes (see [TOOLKIT-EXTENSIBILITY.md](TOOLKIT-EXTENSIBILITY.md#api-features)) |
 
 ### Toolkit Class
 
@@ -214,10 +231,12 @@ mkdir -p workspace/packages/my-toolkit/src
 
 3. Create `src/MyToolkit.php` implementing `ToolkitInterface`
 
-4. Install and activate:
+4. Install it in your workspace. A package that is not on Packagist needs a path repository first:
 
 ```bash
-cd workspace && composer require coquibot/coqui-toolkit-my-toolkit
+cd ~/.coqui/.workspace
+composer config repositories.my-toolkit path /path/to/my-toolkit
+composer require coquibot/coqui-toolkit-my-toolkit:@dev
 ```
 
 Then restart Coqui for auto-discovery to pick up the new toolkit.
@@ -363,6 +382,19 @@ new ObjectParameter(
         new StringParameter('format', 'Output format'),
         new BoolParameter('verbose', 'Enable verbose output'),
     ],
+)
+```
+
+### MapParameter
+
+An object whose keys you do not know in advance, such as HTTP headers. Pass a schema as `additionalProperties` to limit the values.
+
+```php
+new MapParameter(
+    'headers',
+    'HTTP headers to send',
+    required: false,
+    additionalProperties: ['type' => 'string'],
 )
 ```
 
@@ -564,13 +596,14 @@ final class MyApiToolkit implements ToolkitInterface
 
 ### How It Works
 
-`ToolkitDiscovery` scans installed packages at boot using three strategies (in order):
+`ToolkitDiscovery` scans installed packages at boot and creates each toolkit with the first of these strategies that fits:
 
 | # | Strategy | When Used |
 |---|----------|-----------|
-| 1 | `static fromEnv(): self` | Toolkit reads config from environment (preferred for credential-based toolkits) |
-| 2 | No-arg constructor | No required constructor params (simplest toolkits) |
-| 3 | First param is `string` | Receives the workspace path (for file-aware toolkits) |
+| 1 | `static fromCoquiContext(array $context): self` | Toolkit needs objects from the running Coqui, such as the MCP runtime |
+| 2 | `static fromEnv(): self` | Toolkit reads config from environment (preferred for credential-based toolkits) |
+| 3 | No-arg constructor | No required constructor params (simplest toolkits) |
+| 4 | First param is `string` | Receives the workspace path (for file-aware toolkits) |
 
 ### Discovery Sources
 
@@ -588,8 +621,8 @@ Discovered toolkits are persisted in `workspace/toolkits.json`:
     "coquibot/coqui-toolkit-brave-search": [
         "CoquiBot\\Toolkits\\BraveSearch\\BraveSearchToolkit"
     ],
-    "coquibot/coqui-toolkit-hello": [
-        "CoquiBot\\Toolkits\\HelloToolkit\\HelloToolkit"
+    "coquibot/hello-toolkit": [
+        "CoquiBot\\HelloToolkit\\HelloToolkit"
     ]
 }
 ```
@@ -599,7 +632,7 @@ This registry is rebuilt on every boot from the actual installed packages.
 ### Triggering Discovery
 
 - **Boot:** `discoverAll()` runs automatically
-- **After installing or removing a toolkit:** restart Coqui (`restart_coqui`, or the mod manager's prompt to restart) so the next boot rediscovers packages
+- **After installing or removing a toolkit:** restart Coqui (`/restart`, or the `restart_coqui` tool) so the next boot rediscovers packages
 
 ## MCP Toolkits
 
@@ -798,7 +831,6 @@ final class Tool implements ToolInterface
         string $description,
         array $parameters,
         Closure $callback,          // fn(array $input): ToolResult
-        int $maxTries = 3,
     );
 }
 ```
@@ -811,10 +843,24 @@ final readonly class ToolResult
     public ToolResultStatus $status;  // Success | Error | Timeout
     public string $content;
     public ?string $callId;
+    public array $metadata;
+    public ?string $mimeType;
+    public ?string $displayHint;
+    public ?bool $retryable;
+    public ?string $errorCode;
 
     public static function success(string $content): self;
     public static function error(string $message): self;
+    public static function json(array $payload, array $metadata = []): self;
+
+    // Each returns a changed copy
     public function withCallId(string $callId): self;
+    public function withContent(string $content): self;
+    public function withMetadata(array $metadata): self;
+    public function withMimeType(?string $mimeType): self;
+    public function withDisplayHint(?string $displayHint): self;
+    public function withRetryable(?bool $retryable): self;
+    public function withErrorCode(?string $errorCode): self;
 }
 ```
 
@@ -841,9 +887,9 @@ abstract readonly class Parameter
         "php-agents": {
             "toolkits": ["Vendor\\Package\\ClassName"],
             "credentials": {
-                "KEY_NAME": "Human-readable description of the credential"
+                "KEY_NAME": "Human-readable description of the credential",
+                "OTHER_KEY": {"description": "A key the toolkit can work without", "optional": true}
             },
-            "description": "Optional toolkit description",
             "skills": "skills",
             "roles": "config/roles",
             "loops": "config/loops"
@@ -909,15 +955,3 @@ Key patterns demonstrated:
 - Self-registering REPL command (see [docs/TOOLKIT-EXTENSIBILITY.md](TOOLKIT-EXTENSIBILITY.md))
 
 See the [MCP Toolkit README](https://github.com/carmelosantana/coqui-toolkit-mcp-client) for full details.
-
-### Weather Toolkit
-
-A toolkit with an HTTP dependency but no credentials (uses free APIs).
-
-**Location:** `workspace/packages/weather-toolkit/`
-
-Key patterns demonstrated:
-- Optional constructor dependency injection (`?Client $http`)
-- No `fromEnv()` needed (no credentials)
-- Multiple data source fallbacks (IP geolocation + ZIP code)
-- Complex data transformation in tool callback

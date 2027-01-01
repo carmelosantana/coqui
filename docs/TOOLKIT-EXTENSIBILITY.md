@@ -195,16 +195,25 @@ $choice = $context->prompt->choice('Pick one', ['a', 'b', 'c']);
 
 All prompts support ESC cancellation.
 
+## Other Optional Contracts
+
+These are also in `CoquiBot\Coqui\Contract\` and are implemented on the toolkit class:
+
+| Contract | Method | Use it when |
+|---|---|---|
+| `CompositeToolkitProvider` | `childToolkits(): array` | Your toolkit creates more toolkits at run time. Each child is loaded or deferred by Coqui's normal token budget |
+| `ToolkitLoadingKeyProvider` | `toolkitLoadingKey(): string` | You need your own stable key for saved loading settings instead of the class name |
+
 ## Real-World Example: Image Toolkit
 
-The `coqui-toolkit-images` package registers `/image` via this pattern:
+The `carmelosantana/coqui-toolkit-images` package, which ships with Coqui, registers `/image` via this pattern:
 
 - `ImagesToolkit` implements both `ToolkitInterface` and `ReplCommandProvider`
 - `commandHandlers()` returns `[new ImageCommandHandler($this->tools())]`
 - `ImageCommandHandler` implements `ToolkitCommandHandler`, `ToolkitCommandHelpProvider`, and `ToolkitTabCompletionProvider`
 - The handler receives the built tools from the parent toolkit — no core coupling
 
-See `Toolkits/coqui-toolkit-images/src/Command/ImageCommandHandler.php` for the full implementation.
+See `vendor/carmelosantana/coqui-toolkit-images/src/Command/ImageCommandHandler.php` for the full implementation.
 
 ## API Features
 
